@@ -23,6 +23,7 @@ private/
 !holdings.csv
 !sample/*.csv
 !results/*.csv
+/results/BGE入选段落.csv
 /evaluation/
 !results/预评估/*.csv
 *.json
