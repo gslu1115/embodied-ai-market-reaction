@@ -28,6 +28,7 @@ def parse_args(argv):
         ("prepare", "从本地包构建独立 v2 快照并核验"),
         ("audit", "复核已有 v2 快照，不拟合模型"),
         ("preview", "仅用连续特征联调，不读取人工标注"),
+        ("forest", "仅对 v03 辅助表做因果森林试算，保持未冻结状态"),
         ("formal", "核验证据及冻结状态后进行正式分析"),
         ("demo", "用合成数据验证全部图表和模型"),
     ]:
@@ -47,7 +48,15 @@ def parse_args(argv):
             p.add_argument(
                 "--labels", type=Path, required=True, help="含文本特征和阶段标签的私有交付目录"
             )
-        if command in ("demo", "preview", "formal"):
+        if command == "forest":
+            p.add_argument(
+                "--auxiliary",
+                type=Path,
+                required=True,
+                help="v03 含人形机器人相关性的完整辅助分析 CSV",
+            )
+            p.add_argument("--repeats", type=int, default=50, help="连续分折种子个数，默认 50")
+        if command in ("demo", "preview", "formal", "forest"):
             p.add_argument("--seed", type=int, default=20261117)
         if command in ("demo", "formal"):
             p.add_argument(

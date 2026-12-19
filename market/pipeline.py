@@ -7,11 +7,14 @@ from importlib.metadata import version
 from pathlib import Path
 
 from market.audit import AuditedData, audit
-from market.charts import render
+from market.charts import render, study_charts
 from market.contract import RELEVANCE_FILE, aligned_features
 from market.demo import simulate
 from market.dml import Settings
 from market.experiments import run
+from market.forest_charts import forest_charts
+from market.forest_trial import populations, repeat, summarize
+from market.heterogeneity import FOREST_TREES, INNER_FOLDS, LEAF_SIZE, SUBSAMPLE
 from market.report import report
 from market.snapshot import prepare_snapshot, save_json
 
@@ -65,7 +68,7 @@ def execute(args) -> Path:
     workspace = args.workspace.resolve()
     folder = workspace / mode
     settings = Settings(seed=getattr(args, "seed", 20261117))
-    explore = mode in ("formal", "demo") and not args.skip_forest
+    explore = mode == "forest" or (mode in ("formal", "demo") and not args.skip_forest)
     metadata = provenance(mode, settings, explore)
     counts, tables, audit_files = None, {}, []
 
@@ -84,6 +87,21 @@ def execute(args) -> Path:
         if mode == "audit":
             folder.mkdir(parents=True, exist_ok=True)
             audit_files = save_audit(folder, checked)
+        elif mode == "forest":
+            samples = populations(checked, args.auxiliary)
+            scores, strata = repeat(samples, settings, args.repeats)
+            tables = summarize(samples, scores, strata)
+            metadata["辅助分析"] = {
+                "交付": "v03，未冻结",
+                "辅助表SHA256": fingerprint(args.auxiliary),
+                "重复次数": args.repeats,
+                "外层折数": {s.name: s.outer_folds for s in samples},
+                "内层折数": INNER_FOLDS,
+                "每棵树抽样比例": SUBSAMPLE,
+                "每折树数": FOREST_TREES,
+                "叶节点最小样本": LEAF_SIZE,
+                "例外": "仅广义阶段及剔除战略投资的探索性试算放宽总数 200 的限制",
+            }
         else:
             features = checked.features
             if labels is not None:
@@ -95,13 +113,15 @@ def execute(args) -> Path:
             metadata["标注状态"] = features["标注状态"].value_counts().to_dict()
         metadata["输入SHA256"] = input_hashes(snapshot, args.delivery, labels)
 
-    if mode != "audit":
+    if mode in ("demo", "formal", "preview"):
         results = run(companies, daily, settings, grouped=mode != "preview", explore=explore)
         tables = results.tables()
+    if tables:
         metadata["输出行数"] = {name: len(table) for name, table in tables.items()}
         print("汇总记录", metadata["输出行数"])
     folder.mkdir(parents=True, exist_ok=True)
-    images = [] if args.tables_only else render(folder / "图表", mode, tables, counts)
+    figures = forest_charts(tables) if mode == "forest" else study_charts(mode, tables, counts)
+    images = [] if args.tables_only else render(folder / "图表", figures)
     output, files = report(folder, mode, images, tables, settings.seed, counts)
     metadata["本次产物SHA256"] = {
         p.relative_to(folder).as_posix(): fingerprint(p) for p in [*audit_files, *files]

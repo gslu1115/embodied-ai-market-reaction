@@ -1,5 +1,6 @@
 """Print-friendly figures. All inputs are aggregates; no individual markers or tooltips."""
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import matplotlib as mpl
@@ -23,6 +24,7 @@ NOTICES = {
     "preview": "联调数据  /  仅供核验，勿作论文结论",
     "demo": "模拟数据  /  仅验证方法",
     "formal": "已核验人工裁定  /  条件关联",
+    "forest": "v03 辅助试算  /  标签未冻结",
     "audit": "样本核验  /  不含个股收益",
 }
 
@@ -51,7 +53,7 @@ def sheet(mode: str, title: str, subtitle: str, footnote: str) -> Figure:
         0.928,
         NOTICES[mode],
         ha="right",
-        color=RUST if mode in {"preview", "demo"} else SLATE,
+        color=RUST if mode in {"preview", "demo", "forest"} else SLATE,
         size=11,
     )
     fig.text(0.065, 0.826, title, size=24, color=NAVY, weight="bold")
@@ -216,9 +218,23 @@ def sensitivity_charts(tables, mode):
         )
 
 
-def render(folder: Path, mode: str, tables: dict, counts: dict | None) -> list[Path]:
+def study_charts(mode: str, tables: dict, counts: dict | None):
+    if counts:
+        yield "样本核验", sample_chart(counts)
+    if tables:
+        if not tables["事件路径"].empty:
+            yield "事件路径", path_chart(tables["事件路径"], mode)
+        yield from model_charts(tables["模型对照"], mode)
+        yield from scope_charts(tables, mode)
+        yield from sensitivity_charts(tables, mode)
+        if not tables["倾向分布"].empty:
+            yield "倾向分布", support_chart(tables["倾向分布"], mode)
+
+
+def render(folder: Path, figures: Iterable[tuple[str, Figure]]) -> list[Path]:
+    """Build the supplied figures lazily inside a single, scoped font configuration."""
     folder.mkdir(parents=True, exist_ok=True)
-    figures = []
+    paths = []
     with mpl.rc_context(
         {
             "font.family": chinese_font(),
@@ -228,20 +244,11 @@ def render(folder: Path, mode: str, tables: dict, counts: dict | None) -> list[P
             "text.color": NAVY,
         }
     ):
-        if counts:
-            figures.append(("样本核验", sample_chart(counts)))
-        if tables:
-            if not tables["事件路径"].empty:
-                figures.append(("事件路径", path_chart(tables["事件路径"], mode)))
-            figures.extend(model_charts(tables["模型对照"], mode))
-            figures.extend(scope_charts(tables, mode))
-            figures.extend(sensitivity_charts(tables, mode))
-            if not tables["倾向分布"].empty:
-                figures.append(("倾向分布", support_chart(tables["倾向分布"], mode)))
         for name, fig in figures:
             fig.savefig(folder / f"{name}.png", dpi=160)
             fig.savefig(folder / f"{name}.svg", metadata={"Date": None})
-    return [folder / f"{name}.png" for name, _ in figures]
+            paths.append(folder / f"{name}.png")
+    return paths
 
 
 def axes(fig, bounds, grid="y"):
@@ -319,6 +326,8 @@ def interval_chart(
     labels: list[str],
     colors: list[str],
     footnote: str,
+    *,
+    heading: str = "估计值    [95% 置信区间]",
 ) -> Figure:
     fig = sheet(mode, title, subtitle, footnote)
     ax = axes(fig, [0.315, 0.225, 0.375, 0.46], "x")
@@ -330,7 +339,7 @@ def interval_chart(
     ax.set_xlabel("差值（百分点）", color=SLATE, labelpad=7, size=10)
     ax.margins(x=0.12)
     fig.text(0.065, 0.695, "比较项", size=10, color=SLATE)
-    fig.text(0.935, 0.695, "估计值    [95% 置信区间]", size=10, color=SLATE, ha="right")
+    fig.text(0.935, 0.695, heading, size=10, color=SLATE, ha="right")
     for i, (_, row) in enumerate(data.iterrows()):
         color = colors[i]
         y = 0.685 - 0.46 * (i + 0.6) / (len(labels) + 0.2)
