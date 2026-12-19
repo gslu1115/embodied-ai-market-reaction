@@ -54,8 +54,8 @@ def grouped(scores):
     return np.stack(result, axis=1)
 
 
-def lexical_retrieval(docs):
-    tfidf = TfidfVectorizer(
+def lexical_vectorizer():
+    return TfidfVectorizer(
         analyzer="char",
         ngram_range=(2, 3),
         min_df=3,
@@ -64,6 +64,10 @@ def lexical_retrieval(docs):
         norm="l2",
         dtype=np.float32,
     )
+
+
+def lexical_retrieval(docs):
+    tfidf = lexical_vectorizer()
     tfidf.fit(d["text"] for d in docs if d["split"] != "测试")
     anchors = tfidf.transform(TEXTS)
     blocks = []
