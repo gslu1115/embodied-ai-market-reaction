@@ -46,4 +46,9 @@ private/
 !03_数据与程序/文本交付/*/BGE入选段落.csv
 /output/
 /work/
-
+!results/文本改进/方法对照.csv
+!results/文本改进/逐折指标.csv
+!results/文本改进/配对差值.csv
+!results/文本改进/混淆矩阵.csv
+!results/文本改进/打乱标签检查.csv
+!results/文本改进/内层选择.csv
