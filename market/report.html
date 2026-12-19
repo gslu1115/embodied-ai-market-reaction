@@ -35,7 +35,7 @@ small,footer{color:var(--slate);font-size:14px}
 footer{padding:0 0 30px}
 @media print{body{background:white}nav{display:none}header{background:white;color:var(--ink);padding:8px}
 header b,header p{color:var(--ink)}figure{break-inside:avoid}details:not([open]){display:none}}
-</style>
+${extra_css}</style>
 </head>
 <body>
 <header><div><b>$mode</b><h1>$title</h1><p>$intro</p></div></header>
@@ -44,7 +44,7 @@ header b,header p{color:var(--ink)}figure{break-inside:avoid}details:not([open])
 $plots
 <section id="tables">
 <h2>核对明细</h2>
-<small>点击表名展开。横向滚动可查阅全部字段。收益差与区间以百分点计，空项表示不适用或没有估计。本次输出以运行记录中的文件清单为准。</small>
+<small>点击表名展开。横向滚动可查阅全部字段。${units}空项表示不适用或没有估计。本次输出以运行记录中的文件清单为准。</small>
 $tables
 </section>
 <footer>具身智能业务披露与 A 股市场反应　·　2026 年 11 月　·　比较基准为沪深 300　·　随机种子 $seed</footer>
