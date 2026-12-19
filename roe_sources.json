@@ -1,0 +1,20 @@
+{
+  "301221": {
+    "name": "光庭信息",
+    "period": "2026-09-30",
+    "published": "2026-10-22",
+    "ytd_roe_pct": "0.00",
+    "page": 2,
+    "url": "https://static.cninfo.com.cn/finalpage/2026-10-22/1225613596.PDF#page=2",
+    "sha256": "458123b1b2aab55b767bd76ac5fe254448e56a40a52d37ff6839efa641a228f7"
+  },
+  "600764": {
+    "name": "中国海防",
+    "period": "2026-09-30",
+    "published": "2026-10-31",
+    "ytd_roe_pct": "0.0000",
+    "page": 2,
+    "url": "https://static.cninfo.com.cn/finalpage/2026-10-31/1225647927.PDF#page=2",
+    "sha256": "082838a8816dec9805644b1792c309902dce6b892cfed804dbe93ac4aee6a4a2"
+  }
+}
