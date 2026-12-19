@@ -20,8 +20,6 @@ HEAD = {
 }
 TEXT = ROOT / "半年报章节"
 PRICE = ROOT / "行情"
-TEXT.mkdir(exist_ok=True)
-PRICE.mkdir(exist_ok=True)
 
 
 def get(url, post=None):
@@ -99,13 +97,14 @@ def discover(codes):
     return urls
 
 
-def extract(c, url):
+def extract(c, url, root=ROOT):
     if not url or not url.startswith(STATIC + "finalpage/2026-0"):
         return
-    target = TEXT / (c + ".txt")
+    target = root / "半年报章节" / (c + ".txt")
+    target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         return
-    local = ROOT / "核验依据" / (c + "_2026H1.pdf")
+    local = root / "核验依据" / (c + "_2026H1.pdf")
     content = local.read_bytes() if local.exists() else get(url).content
     with fitz.open(stream=content, filetype="pdf") as d:
         pages = []
@@ -128,8 +127,9 @@ def extract(c, url):
     target.write_text(chapter, encoding="utf8")
 
 
-def prices(c):
-    target = PRICE / (c + ".csv")
+def prices(c, root=ROOT):
+    target = root / "行情" / (c + ".csv")
+    target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         return
     sz = ("sh" if c.startswith("6") or c == "000300" else "sz") + c
@@ -139,13 +139,15 @@ def prices(c):
         + ",day,2026-09-01,2026-12-17,150,qfq"
     )
     data = get(url).json()["data"][sz]
-    rows = data.get("qfqday") or data.get("day")
-    assert rows and rows[0][0] >= "2026-09-01"
+    field = "qfqday" if data.get("qfqday") else "day"
+    rows = data.get(field)
+    if not rows or rows[0][0] < "2026-09-01":
+        raise ValueError(f"Missing or out-of-range prices: {c}")
     with target.open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["date", "open", "close", "high", "low", "volume", "field"])
         for r in rows:
-            w.writerow(r[:6] + ["qfqday" if "qfqday" in data else "day"])
+            w.writerow(r[:6] + [field])
 
 
 def collect(args):

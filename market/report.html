@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$title · 具身智能业务披露</title>
+<style>
+:root{--ink:#142f46;--teal:#007f79;--slate:#496478;--rule:#dce5ea}
+*{box-sizing:border-box}
+body{margin:0;background:#f2f6f8;color:var(--ink);font:16px/1.7 "Microsoft YaHei","PingFang SC",sans-serif}
+main,header>div,nav>div{width:min(1100px,93vw);margin:auto}
+header{background:var(--ink);border-top:5px solid #35b9a5;color:white;padding:42px 0 40px}
+header p{margin:0;max-width:56em;color:#d6e4ec}
+header b{font-size:14px;color:#92e9d6}
+h1{margin:10px 0;font-size:clamp(24px,4vw,39px);letter-spacing:.02em}
+nav{position:sticky;top:0;z-index:1;background:white;border-bottom:1px solid var(--rule)}
+nav div{display:flex;gap:24px;align-items:center;overflow:auto;white-space:nowrap}
+a{color:var(--slate);text-decoration:none;font-size:15px;padding:13px 0;border-bottom:3px solid transparent}
+a:hover,a:focus{color:var(--teal);border-color:var(--teal)}
+figure,section{margin:24px 0;scroll-margin-top:78px;background:white;border:1px solid var(--rule)}
+img{display:block;width:100%}
+section{padding:22px 4%}
+h2{margin:0 0 12px;font-size:22px}
+details{border-top:1px solid var(--rule)}
+summary{cursor:pointer;padding:16px 0;font-weight:600}
+summary span{float:right;font-size:14px;font-weight:400;color:var(--slate)}
+.scroll{overflow:auto;max-height:440px;margin-bottom:20px}
+table{border-spacing:0;width:100%;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:9px 12px;border-bottom:1px solid var(--rule)}
+th{color:white;background:var(--ink);position:sticky;top:0}
+td:first-child,th:first-child{text-align:left}
+tr:nth-child(even){background:#f7fafb}
+tr:hover{background:#e7f4f1}
+small,footer{color:var(--slate);font-size:14px}
+footer{padding:0 0 30px}
+@media print{body{background:white}nav{display:none}header{background:white;color:var(--ink);padding:8px}
+header b,header p{color:var(--ink)}figure{break-inside:avoid}details:not([open]){display:none}}
+</style>
+</head>
+<body>
+<header><div><b>$mode</b><h1>$title</h1><p>$intro</p></div></header>
+<nav><div>$links<a href="#tables">核对明细</a></div></nav>
+<main>
+$plots
+<section id="tables">
+<h2>核对明细</h2>
+<small>点击表名展开。横向滚动可查阅全部字段。收益差与区间以百分点计，空项表示不适用或没有估计。本次输出以运行记录中的文件清单为准。</small>
+$tables
+</section>
+<footer>具身智能业务披露与 A 股市场反应　·　2026 年 11 月　·　比较基准为沪深 300　·　随机种子 $seed</footer>
+</main>
+</body>
+</html>

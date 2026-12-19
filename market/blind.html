@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>D 表 · 半年报盲标索引</title>
+<style>
+body{margin:0 auto;padding:36px 5%;max-width:900px;color:#142f46;background:#f3f7f9;
+font:16px/1.8 "Microsoft YaHei","PingFang SC",sans-serif}
+h1{font-size:30px;margin:0}
+aside{color:#496478;margin:10px 0 18px}
+nav{background:#f3f7f9;position:sticky;top:0;padding:12px 0;display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+input[type=search]{padding:11px;border:1px solid #bed0dc;border-radius:4px;font:inherit;flex:1}
+a{color:#006f69;text-underline-offset:3px;margin-right:16px}
+details{background:#fff;padding:12px 24px;margin:5px 0;border:1px solid #dce5ea}
+details[open]{border-left:4px solid #007f79}
+summary{cursor:pointer;font-weight:bold;padding:4px}
+small,em{color:#496478;font-weight:normal;font-size:14px}
+em{float:right;font-style:normal}
+div{margin-top:10px}p{border-top:1px solid #dce5ea;padding-top:14px;overflow-wrap:anywhere}
+</style>
+<h1>半年报盲标索引</h1>
+<aside>先独立试标同一批 12 家。核对公司、产品、已发生的动作和 PDF 页序后，填写本地
+<a href="D_公司标注.csv">D 表</a>。链接汇集主题词、产品场景和语义检索涉及的页码。片段仅供定位，原句请以报告为准。
+<br>核查实际功能与应用场景，包括机器人本体、核心零部件、感知控制与软件方案。零关键词也要核对。四足、割草等机器人业务需有原文依据，产品通用能力不能单独证明人形机器人用途。
+<br>0 无明确业务　1 布局或研发　2 送样或验证　3 生产或交付　U 证据不足　未审阅留空</aside>
+<nav>
+<input type="search" aria-label="搜索公司" id="query" placeholder="按代码或简称搜索">
+<label><input type="checkbox" id="trial" checked> 仅试标</label>
+<small><span id="count"></span> / $total 家</small>
+</nav>
+<main>$companies</main>
+<script>
+const rows = document.querySelectorAll('details');
+const search = document.getElementById('query');
+const trial = document.getElementById('trial');
+function update() {
+  let n = 0;
+  const word = search.value.trim().toUpperCase();
+  for (const row of rows) {
+    row.hidden = (trial.checked && row.dataset.pilot !== '1') ||
+                 !row.dataset.name.toUpperCase().includes(word);
+    if (!row.hidden) n++;
+  }
+  document.getElementById('count').textContent = n;
+}
+search.addEventListener('input', update);
+trial.addEventListener('change', update);
+update();
+</script>
+</html>

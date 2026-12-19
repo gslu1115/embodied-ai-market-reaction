@@ -1,0 +1,192 @@
+"""Coordinate private inputs and reproducible outputs. No estimator reads disk."""
+
+import platform
+from dataclasses import asdict
+from hashlib import sha256
+from importlib.metadata import version
+from pathlib import Path
+
+from market.assisted_labels import VERSION, read_assisted, verify_release
+from market.assisted_study import estimate
+from market.audit import AuditedData, audit
+from market.charts import render, study_charts
+from market.contract import RELEVANCE_FILE, aligned_features
+from market.demo import simulate
+from market.dml import Settings
+from market.experiments import run
+from market.forest_charts import forest_charts
+from market.forest_trial import comparison_populations, populations, repeat, summarize
+from market.heterogeneity import FOREST_TREES, INNER_FOLDS, LEAF_SIZE, SUBSAMPLE
+from market.report import report
+from market.snapshot import prepare_snapshot, save_json
+
+
+def fingerprint(path: Path) -> str:
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def provenance(mode: str, settings: Settings, explore: bool) -> dict:
+    packages = ["numpy", "pandas", "scipy", "statsmodels", "scikit-learn", "matplotlib"]
+    if explore:
+        packages.append("econml")
+    return {
+        "模式": mode,
+        "配置": asdict(settings),
+        "因果森林": explore,
+        "Python": platform.python_version(),
+        "依赖": {name: version(name) for name in packages},
+    }
+
+
+def input_hashes(snapshot: Path, delivery: Path, labels: Path | None) -> dict:
+    """Use role-relative names so identically named rosters remain distinguishable."""
+    files = {
+        "联调": (delivery, ["公司清单.csv", "文本特征_联调.csv", "BGE入选段落.csv"]),
+        "复算": (snapshot / "复算输出", ["01_公司覆盖.csv", "05_事前变量.csv", "06_市场反应.csv"]),
+    }
+    if labels is not None:
+        names = ["文本特征.csv", "阶段标签.csv"]
+        names.extend(n for n in ["公司清单.csv", RELEVANCE_FILE] if (labels / n).is_file())
+        files["冻结"] = labels, names
+    return {
+        f"{role}/{name}": fingerprint(folder / name)
+        for role, (folder, names) in files.items()
+        for name in names
+    }
+
+
+def save_audit(folder: Path, checked: AuditedData) -> list[Path]:
+    """Stock identifiers stay in the private audit directory, outside the report."""
+    files = []
+    for name, records in [("排除清单", checked.exclusions), ("ROE校订", checked.corrections)]:
+        path = folder / f"{name}.csv"
+        records.to_csv(path, encoding="utf-8-sig", index=False)
+        files.append(path)
+    return files
+
+
+def trial(samples, settings, repeats, metadata):
+    """Use identical controls and comparison logic in the two auxiliary releases."""
+    scores, strata = repeat(samples, settings, repeats)
+    metadata["辅助分析"].update(
+        {
+            "重复次数": repeats,
+            "外层折数": {s.name: s.outer_folds for s in samples},
+            "内层折数": INNER_FOLDS,
+            "每棵树抽样比例": SUBSAMPLE,
+            "每折树数": FOREST_TREES,
+            "叶节点最小样本": LEAF_SIZE,
+            "例外": "仅广义阶段及剔除战略投资的探索性试算放宽总数 200 的限制",
+        }
+    )
+    return summarize(samples, scores, strata)
+
+
+def assisted_tables(args, checked, snapshot, settings, metadata):
+    """Read the pinned release once, and fail closed if inputs change during estimation."""
+    if metadata["因果森林"] and args.repeats < 1:
+        raise ValueError("森林重复次数必须为正")
+    features = read_assisted(args.labels, args.seal, args.delivery, snapshot, checked.features)
+    joined = checked.companies.join(features, validate="one_to_one")
+    metadata["辅助分析"] = {
+        "交付": VERSION,
+        "双人独立人工冻结": False,
+        "清单SHA256": args.seal.lower(),
+        "分组": "广义、人形按各自项目阶段比较。仅筛人形相关性时保留广义阶段。",
+    }
+    metadata["标注状态"] = features["标注状态"].value_counts().to_dict()
+    if args.command == "benchmark":
+        from market.benchmarks import PEER_MINIMA, benchmark_tables
+
+        metadata["辅助分析"]["分组"] = "广义阶段 2、3 减阶段 1。样本均值纳入主表全部三日可用公司。"
+        metadata["基准对照"] = {
+            "日期": "2026-11-16 收盘至 2026-11-19 收盘",
+            "同行最少家数": PEER_MINIMA,
+            "同行范围": "主表三日可用公司，同一行业，剔除自身",
+            "指数行情SHA256": fingerprint(snapshot / "行情" / "000300.csv"),
+        }
+        tables = benchmark_tables(joined, checked.panel.daily, checked.panel.market_daily, settings)
+    else:
+        tables = estimate(joined, checked.panel.daily, settings)
+    if metadata["因果森林"]:
+        samples = comparison_populations(joined)
+        tables.update(trial(samples, settings, args.repeats, metadata))
+    verify_release(args.labels, args.seal)
+    return tables
+
+
+def execute(args) -> Path:
+    mode = "audit" if args.command == "prepare" else args.command
+    workspace = args.workspace.resolve()
+    folder = workspace / mode
+    settings = Settings(seed=getattr(args, "seed", 20261117))
+    explore = mode == "forest" or (mode in ("formal", "demo", "assisted") and not args.skip_forest)
+    metadata = provenance(mode, settings, explore)
+    counts, tables, audit_files = None, {}, []
+
+    if mode == "demo":
+        companies, daily = simulate(settings.seed)
+        metadata["模拟公司"] = len(companies)
+    else:
+        snapshot = workspace / "snapshot"
+        if args.command == "prepare":
+            prepare_snapshot(args.source, workspace, args.extra, args.fetch_missing)
+        checked = audit(snapshot, args.delivery, args.compare_v1)
+        counts = checked.counts
+        print("核验通过", counts)
+        metadata.update({"样本": "v2", "覆盖": counts})
+        labels = args.labels if mode == "formal" else None
+        metadata["输入SHA256"] = input_hashes(snapshot, args.delivery, labels)
+        if mode == "audit":
+            folder.mkdir(parents=True, exist_ok=True)
+            audit_files = save_audit(folder, checked)
+        elif mode in ("assisted", "benchmark"):
+            tables = assisted_tables(args, checked, snapshot, settings, metadata)
+            if metadata["输入SHA256"] != input_hashes(snapshot, args.delivery, labels):
+                raise ValueError("计算期间联调或市场表发生变化")
+        elif mode == "forest":
+            samples = populations(checked, args.auxiliary)
+            metadata["辅助分析"] = {
+                "交付": "v03，未冻结",
+                "辅助表SHA256": fingerprint(args.auxiliary),
+            }
+            tables = trial(samples, settings, args.repeats, metadata)
+        else:
+            features = checked.features
+            if labels is not None:
+                features = aligned_features(labels, features, snapshot)
+                frozen = features.loc[features["标注状态"].eq("已冻结"), "业务阶段"]
+                metadata["冻结阶段"] = frozen.value_counts().to_dict()
+            companies = checked.companies.join(features, validate="one_to_one")
+            daily = checked.panel.daily
+            metadata["标注状态"] = features["标注状态"].value_counts().to_dict()
+
+    if mode in ("demo", "formal", "preview"):
+        results = run(companies, daily, settings, grouped=mode != "preview", explore=explore)
+        tables = results.tables()
+    if tables:
+        metadata["输出行数"] = {name: len(table) for name, table in tables.items()}
+        print("汇总记录", metadata["输出行数"])
+    folder.mkdir(parents=True, exist_ok=True)
+    if args.tables_only:
+        figures = ()
+    elif mode == "forest":
+        figures = forest_charts(tables)
+    elif mode == "assisted":
+        from market.assisted_charts import assisted_charts
+
+        figures = assisted_charts(tables, counts)
+    elif mode == "benchmark":
+        from market.benchmark_charts import benchmark_charts
+
+        figures = benchmark_charts(tables)
+    else:
+        figures = study_charts(mode, tables, counts)
+    images = [] if args.tables_only else render(folder / "图表", figures)
+    output, files = report(folder, mode, images, tables, settings.seed, counts)
+    metadata["本次产物SHA256"] = {
+        p.relative_to(folder).as_posix(): fingerprint(p) for p in [*audit_files, *files]
+    }
+    save_json(folder / "运行记录.json", metadata)
+    print("已保存", output)
+    return output

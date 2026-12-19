@@ -91,7 +91,8 @@ def summarize(docs, scores):
     return semantic, top, decisions, trace
 
 
-def run():
+def load_scores():
+    """Validate the cached passage index before classification or cross-reproduction."""
     payload = (CACHE / "passages.json").read_text(encoding="utf8")
     docs = json.loads(payload)
     digest = hashlib.sha256((payload + BUSINESS + str(ANCHORS) + str(WEIGHTS)).encode()).hexdigest()
@@ -99,6 +100,11 @@ def run():
         if str(archive["digest"]) != digest or int(archive["total"]) != len(docs):
             raise ValueError("Re-run retrieve.py for this version")
         data = {key: archive[key] for key in ("bge", "tfidf", "business")}
+    return docs, data
+
+
+def run():
+    docs, data = load_scores()
     sem, top, decisions, trace = summarize(docs, data)
     save(RESULTS / "语义强度.csv", sem)
     save(RESULTS / "BGE入选段落.csv", top)
