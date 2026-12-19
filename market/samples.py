@@ -16,6 +16,9 @@ from market.contract import (
 PRIMARY = "业务阶段"
 DIRECT = "仅人形直接相关"
 DELIVERY = "严格交付"
+PROJECT = "人形项目阶段"
+PROJECT_DELIVERY = "人形严格交付"
+NO_INVESTMENT = "剔除战略投资"
 CONTINUOUS = (KEYWORD, SEMANTIC)
 MAIN = "3日CAR"
 DYNAMIC = ["首日CAR", MAIN, "5日CAR", "20日CAR", "第6至20日CAR"]

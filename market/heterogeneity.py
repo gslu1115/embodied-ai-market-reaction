@@ -83,7 +83,7 @@ def validate_forest(
     auxiliary_stage: bool = False,
     outer_folds: int = OUTER_FOLDS,
 ) -> Validation:
-    """Only the separate v03 binary experiment may relax the 200-company check."""
+    """Only the explicitly auxiliary broad-stage trial may relax the total count."""
     if len(y) < 200 and not (auxiliary_stage and binary):
         raise InsufficientData("常规森林要求至少 200 家")
     if binary and min(d.sum(), len(y) - d.sum()) < 40:

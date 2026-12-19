@@ -1,4 +1,4 @@
-"""Repeat honest forest validation on an explicitly provisional v03 delivery."""
+"""Compare honest forests with constant slopes on separately checked auxiliary inputs."""
 
 from dataclasses import dataclass, replace
 
@@ -7,14 +7,12 @@ import pandas as pd
 
 from handoff import GROUP
 from market import dml
-from market.contract import KEYWORD, SEMANTIC, keyed, numeric
+from market.contract import BROAD, INVESTMENT, KEYWORD, SEMANTIC, keyed, numeric
 from market.events import verify_numeric
 from market.heterogeneity import OUTER_FOLDS, STRATA, validate_forest
 from market.inference import InsufficientData
 from market.samples import MAIN, PRIMARY, covariates, eligible, exposure
 
-BROAD = "广义阶段"
-INVESTMENT = "以战略投资布局"
 FULL = "广义阶段主比较"
 RESTRICTED = "剔除战略投资"
 INTENSITY = "BGE 语义强度"
@@ -68,6 +66,14 @@ def populations(checked, path) -> list[Population]:
     verify_numeric(checked.features[[KEYWORD, "报告字符数"]], aux, 0)
     verify_numeric(checked.features[[SEMANTIC]], aux, 1.01e-6)
     joined = companies.join(aux[[*fields, BROAD, INVESTMENT]], validate="one_to_one")
+    return comparison_populations(joined)
+
+
+def comparison_populations(joined: pd.DataFrame) -> list[Population]:
+    """Share the same four experiments across v03 and v04-ai without relabeling either."""
+    if not joined.index.is_unique:
+        raise ValueError("森林试算要求公司代码唯一")
+    joined = joined.sort_index()
     broad = joined.loc[
         joined["主表可用"] & joined[MAIN].notna() & joined[BROAD].isin(["1", "2", "3"])
     ]

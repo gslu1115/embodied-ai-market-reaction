@@ -8,9 +8,9 @@ from market.charts import BLUE, NAVY, RUST, SLATE, TEAL, axes, interval_chart, s
 from market.forest_trial import DEPTH_CHECK, FULL, RESTRICTED
 
 
-def performance(overview: pd.DataFrame, scores: pd.DataFrame):
+def performance(overview: pd.DataFrame, scores: pd.DataFrame, mode: str = "forest"):
     fig = sheet(
-        "forest",
+        mode,
         "按公司特征细分，能提高样本外预测表现吗？",
         "每个圆点代表一次分折。零线右侧表示森林的预测损失更低，菱形标出各次改善的中位数。",
         "基准在每个训练折估计统一斜率。平均损失改善按两种模型的平均损失之比计算。重复分折共用样本，胜出次数不能当作显著性。",
@@ -68,11 +68,11 @@ def performance(overview: pd.DataFrame, scores: pd.DataFrame):
     return fig
 
 
-def depth_comparison(overview: pd.DataFrame, depths: pd.DataFrame):
+def depth_comparison(overview: pd.DataFrame, depths: pd.DataFrame, mode: str = "forest"):
     """One outcome and one population, with different external training fractions."""
     rows = overview.merge(depths, on=["分析", "外层折数"], validate="one_to_one").set_index("分析")
     fig = sheet(
-        "forest",
+        mode,
         "每折增加训练公司后，树能分得更深吗？",
         "固定同一批广义样本和树参数。深度至少为 2 表示沿一条路径可连续切分两次或更多次。",
         "五折为看到两折结果后追加的诊断。两种方案分别用自己的训练折拟合统一斜率，树的深度不代表预测准确度。",
@@ -130,13 +130,13 @@ def depth_comparison(overview: pd.DataFrame, depths: pd.DataFrame):
     return fig
 
 
-def forest_charts(tables: dict):
+def forest_charts(tables: dict, mode: str = "forest"):
     overview = tables["样本外比较"]
     valid = overview.loc[overview["有效次数"].gt(0)]
     if not valid.empty:
-        yield "样本外表现", performance(valid, tables["各次分折"])
+        yield "样本外表现", performance(valid, tables["各次分折"], mode)
         if {FULL, DEPTH_CHECK} <= set(valid["分析"]):
-            yield "树深度对照", depth_comparison(valid, tables["树深度"])
+            yield "树深度对照", depth_comparison(valid, tables["树深度"], mode)
     first = tables["首轮高低层差值"]
     if not first.empty:
         main = first.loc[first["分析"].eq(FULL)]
@@ -145,7 +145,7 @@ def forest_charts(tables: dict):
                 "首轮差异",
                 interval_chart(
                     main,
-                    "forest",
+                    mode,
                     "高低两层企业的三日阶段差相差多少？",
                     f"广义主样本，首轮种子 {int(main['种子'].iloc[0])}。每层均以验证交付组减研发组，再用高层减低层。",
                     [
@@ -168,7 +168,7 @@ def forest_charts(tables: dict):
             "分层稳定性",
             interval_chart(
                 data,
-                "forest",
+                mode,
                 "改变训练样本后，分层差异是否稳定？",
                 "每次分折重新训练森林并划分高低层。点为高层与低层的阶段差之差的中位数，线段覆盖中间 80% 的分折。",
                 [

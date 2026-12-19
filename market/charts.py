@@ -25,6 +25,8 @@ NOTICES = {
     "demo": "模拟数据  /  仅验证方法",
     "formal": "已核验人工裁定  /  条件关联",
     "forest": "v03 辅助试算  /  标签未冻结",
+    "assisted": "v04-ai   /   AI 辅助冻结   ·   条件关联",
+    "assisted_forest": "v04-ai   /   AI 辅助冻结   ·   森林探索",
     "audit": "样本核验  /  不含个股收益",
 }
 
@@ -127,9 +129,9 @@ def model_charts(models: pd.DataFrame, mode: str):
             )
 
 
-def scope_charts(tables, mode):
+def scope_charts(tables, mode, *, include_direct=True):
     models = tables["模型对照"]
-    if not models.empty:
+    if include_direct and not models.empty:
         main = models[
             models["口径"].eq("主窗口")
             & models["研究"].isin([PRIMARY, DIRECT])

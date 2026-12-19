@@ -6,6 +6,8 @@ from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 
+from market.assisted_labels import VERSION, read_assisted, verify_release
+from market.assisted_study import estimate
 from market.audit import AuditedData, audit
 from market.charts import render, study_charts
 from market.contract import RELEVANCE_FILE, aligned_features
@@ -13,7 +15,7 @@ from market.demo import simulate
 from market.dml import Settings
 from market.experiments import run
 from market.forest_charts import forest_charts
-from market.forest_trial import populations, repeat, summarize
+from market.forest_trial import comparison_populations, populations, repeat, summarize
 from market.heterogeneity import FOREST_TREES, INNER_FOLDS, LEAF_SIZE, SUBSAMPLE
 from market.report import report
 from market.snapshot import prepare_snapshot, save_json
@@ -63,12 +65,50 @@ def save_audit(folder: Path, checked: AuditedData) -> list[Path]:
     return files
 
 
+def trial(samples, settings, repeats, metadata):
+    """Use identical controls and comparison logic in the two auxiliary releases."""
+    scores, strata = repeat(samples, settings, repeats)
+    metadata["辅助分析"].update(
+        {
+            "重复次数": repeats,
+            "外层折数": {s.name: s.outer_folds for s in samples},
+            "内层折数": INNER_FOLDS,
+            "每棵树抽样比例": SUBSAMPLE,
+            "每折树数": FOREST_TREES,
+            "叶节点最小样本": LEAF_SIZE,
+            "例外": "仅广义阶段及剔除战略投资的探索性试算放宽总数 200 的限制",
+        }
+    )
+    return summarize(samples, scores, strata)
+
+
+def assisted_tables(args, checked, snapshot, settings, metadata):
+    """Read the pinned release once, and fail closed if inputs change during estimation."""
+    if metadata["因果森林"] and args.repeats < 1:
+        raise ValueError("森林重复次数必须为正")
+    features = read_assisted(args.labels, args.seal, args.delivery, snapshot, checked.features)
+    joined = checked.companies.join(features, validate="one_to_one")
+    metadata["辅助分析"] = {
+        "交付": VERSION,
+        "双人独立人工冻结": False,
+        "清单SHA256": args.seal.lower(),
+        "分组": "广义、人形按各自项目阶段比较。仅筛人形相关性时保留广义阶段。",
+    }
+    metadata["标注状态"] = features["标注状态"].value_counts().to_dict()
+    tables = estimate(joined, checked.panel.daily, settings)
+    if metadata["因果森林"]:
+        samples = comparison_populations(joined)
+        tables.update(trial(samples, settings, args.repeats, metadata))
+    verify_release(args.labels, args.seal)
+    return tables
+
+
 def execute(args) -> Path:
     mode = "audit" if args.command == "prepare" else args.command
     workspace = args.workspace.resolve()
     folder = workspace / mode
     settings = Settings(seed=getattr(args, "seed", 20261117))
-    explore = mode == "forest" or (mode in ("formal", "demo") and not args.skip_forest)
+    explore = mode == "forest" or (mode in ("formal", "demo", "assisted") and not args.skip_forest)
     metadata = provenance(mode, settings, explore)
     counts, tables, audit_files = None, {}, []
 
@@ -84,24 +124,21 @@ def execute(args) -> Path:
         print("核验通过", counts)
         metadata.update({"样本": "v2", "覆盖": counts})
         labels = args.labels if mode == "formal" else None
+        metadata["输入SHA256"] = input_hashes(snapshot, args.delivery, labels)
         if mode == "audit":
             folder.mkdir(parents=True, exist_ok=True)
             audit_files = save_audit(folder, checked)
+        elif mode == "assisted":
+            tables = assisted_tables(args, checked, snapshot, settings, metadata)
+            if metadata["输入SHA256"] != input_hashes(snapshot, args.delivery, labels):
+                raise ValueError("计算期间联调或市场表发生变化")
         elif mode == "forest":
             samples = populations(checked, args.auxiliary)
-            scores, strata = repeat(samples, settings, args.repeats)
-            tables = summarize(samples, scores, strata)
             metadata["辅助分析"] = {
                 "交付": "v03，未冻结",
                 "辅助表SHA256": fingerprint(args.auxiliary),
-                "重复次数": args.repeats,
-                "外层折数": {s.name: s.outer_folds for s in samples},
-                "内层折数": INNER_FOLDS,
-                "每棵树抽样比例": SUBSAMPLE,
-                "每折树数": FOREST_TREES,
-                "叶节点最小样本": LEAF_SIZE,
-                "例外": "仅广义阶段及剔除战略投资的探索性试算放宽总数 200 的限制",
             }
+            tables = trial(samples, settings, args.repeats, metadata)
         else:
             features = checked.features
             if labels is not None:
@@ -111,7 +148,6 @@ def execute(args) -> Path:
             companies = checked.companies.join(features, validate="one_to_one")
             daily = checked.panel.daily
             metadata["标注状态"] = features["标注状态"].value_counts().to_dict()
-        metadata["输入SHA256"] = input_hashes(snapshot, args.delivery, labels)
 
     if mode in ("demo", "formal", "preview"):
         results = run(companies, daily, settings, grouped=mode != "preview", explore=explore)
@@ -120,7 +156,16 @@ def execute(args) -> Path:
         metadata["输出行数"] = {name: len(table) for name, table in tables.items()}
         print("汇总记录", metadata["输出行数"])
     folder.mkdir(parents=True, exist_ok=True)
-    figures = forest_charts(tables) if mode == "forest" else study_charts(mode, tables, counts)
+    if args.tables_only:
+        figures = ()
+    elif mode == "forest":
+        figures = forest_charts(tables)
+    elif mode == "assisted":
+        from market.assisted_charts import assisted_charts
+
+        figures = assisted_charts(tables, counts)
+    else:
+        figures = study_charts(mode, tables, counts)
     images = [] if args.tables_only else render(folder / "图表", figures)
     output, files = report(folder, mode, images, tables, settings.seed, counts)
     metadata["本次产物SHA256"] = {

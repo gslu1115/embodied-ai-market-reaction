@@ -19,6 +19,7 @@ from market.samples import (
     GROUPS,
     MAIN,
     PRIMARY,
+    PROJECT_DELIVERY,
     SEMANTIC,
     covariates,
     eligible,
@@ -126,7 +127,9 @@ def run_window(
                     "研究": study,
                     "口径": scope,
                     "窗口": outcome,
-                    "分组": DELIVERY + "组" if study == DELIVERY and level else label,
+                    "分组": DELIVERY + "组"
+                    if study in (DELIVERY, PROJECT_DELIVERY) and level
+                    else label,
                     "样本量": len(group),
                     "均值": group.mean() if len(group) >= 2 else None,
                     "标准差": group.std() if len(group) >= 2 else None,
@@ -213,6 +216,34 @@ def event_path(frame: pd.DataFrame, daily: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(path)
 
 
+def run_series(
+    result: Results,
+    main: pd.DataFrame,
+    study: str,
+    settings: dml.Settings,
+    *,
+    explore: bool = False,
+) -> pd.DataFrame:
+    """Keep the three-day sample intact. Use a common panel for horizon comparisons."""
+    run_window(result, main, study, MAIN, "主窗口", settings, explore=explore)
+    run_window(result, main, study, "公告前5日CAR", "公告前", settings)
+    balanced = main.dropna(subset=DYNAMIC)
+    for window in DYNAMIC:
+        run_window(result, balanced, study, window, "共同样本", settings)
+    # Correct within a study and model, only across estimable secondary windows.
+    for model in ("OLS · 完整", "DML · " + dml.RIDGE):
+        rows = [
+            r
+            for r in result.models
+            if r["研究"] == study and r["模型"] == model and r["口径"] in {"公告前", "共同样本"}
+        ]
+        if rows:
+            adjusted = multipletests([r["p值"] for r in rows], method="holm")[1]
+            for row, p in zip(rows, adjusted):
+                row["窗口Holm_p"] = p
+    return balanced
+
+
 def run(
     companies: pd.DataFrame,
     daily: pd.DataFrame,
@@ -227,13 +258,10 @@ def run(
     studies = [PRIMARY, DELIVERY, *CONTINUOUS] if grouped else CONTINUOUS
     for study in studies:
         main = eligible(companies, study)
-        run_window(result, main, study, MAIN, "主窗口", settings, explore=grouped and explore)
         if study == DELIVERY:
+            run_window(result, main, study, MAIN, "主窗口", settings)
             continue
-        run_window(result, main, study, "公告前5日CAR", "公告前", settings)
-        balanced = eligible(companies, study, balanced=True)
-        for window in DYNAMIC:
-            run_window(result, balanced, study, window, "共同样本", settings)
+        balanced = run_series(result, main, study, settings, explore=grouped and explore)
         if study == PRIMARY:
             result.path = event_path(balanced, daily)
             if RELEVANCE in main:
@@ -245,15 +273,4 @@ def run(
                 result.limits.append(
                     {"研究": DIRECT, "原因": "未交付人形机器人相关性，跳过范围检验"}
                 )
-        # Holm adjustment within study and model, across the six secondary windows.
-        for model in ("OLS · 完整", "DML · " + dml.RIDGE):
-            rows = [
-                r
-                for r in result.models
-                if r["研究"] == study and r["模型"] == model and r["口径"] in {"公告前", "共同样本"}
-            ]
-            if rows:
-                adjusted = multipletests([r["p值"] for r in rows], method="holm")[1]
-                for row, p in zip(rows, adjusted):
-                    row["窗口Holm_p"] = p
     return result
