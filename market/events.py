@@ -32,6 +32,7 @@ class EventPanel:
     windows: pd.DataFrame
     pre: pd.DataFrame
     fields: pd.Series
+    market_daily: pd.Series
 
 
 def read_prices(path: Path) -> tuple[pd.Series, str]:
@@ -54,7 +55,8 @@ def compute_panel(prices: pd.DataFrame, index: pd.Series, fields: pd.Series) -> 
         raise ValueError("基准交易日不完整，不能移动事件窗口")
     close = prices.reindex(CALENDAR)
     returns = close.pct_change(fill_method=None)
-    excess = returns.sub(market.pct_change(fill_method=None), axis=0) * 100
+    index_returns = market.pct_change(fill_method=None)
+    excess = returns.sub(index_returns, axis=0) * 100
     windows = pd.DataFrame(
         {name: excess.loc[dates].sum(min_count=len(dates)) for name, dates in WINDOWS.items()}
     )
@@ -66,7 +68,7 @@ def compute_panel(prices: pd.DataFrame, index: pd.Series, fields: pd.Series) -> 
         }
     )
     controls.loc[history.isna().any()] = np.nan
-    return EventPanel(excess.loc[POST].T, windows, controls, fields)
+    return EventPanel(excess.loc[POST].T, windows, controls, fields, index_returns.loc[POST] * 100)
 
 
 def replicate(directory: Path, codes: pd.Index) -> EventPanel:

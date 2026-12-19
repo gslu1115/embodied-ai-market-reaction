@@ -16,8 +16,10 @@ TITLES = {
     "formal": "业务阶段与市场反应",
     "forest": "因果森林的样本外检验",
     "assisted": "业务进展与公告后的市场反应",
+    "benchmark": "公告后三日，两组表现与市场均值相差多少？",
 }
 INTRO = {
+    "benchmark": "三日持有收益按收盘价首尾计算。原研究的 CAR 把每天相对沪深 300 的收益差相加，二者计算方式不同。主题 ETF 持仓样本只代表本研究的选股范围。AI 辅助标签未经双人独立人工确认。",
     "assisted": "按半年报中的广义业务和人形项目分别分组，比较公告后三个交易日相对沪深 300 的累计超额收益。标签采用 AI 辅助裁定，未获双人独立人工确认。单次事件的组间关联不能证明因果关系。",
     "audit": "逐一核对原始日线、三季报日期和两项 ROE 校订。可用性仅反映数据完整性。",
     "demo": "全部公司和收益均为模拟生成。三日阶段差的总体均值设为 1.60 个百分点，人形直接相关企业的阶段差多 0.90 个百分点。此页仅用于检查分析流程。",
@@ -66,6 +68,11 @@ def report(
     template = Template(Path(__file__).with_name("report.html").read_text(encoding="utf8"))
     if mode == "assisted":
         from market.assisted_overview import overview
+
+        images.insert(0, overview(tables))
+        links.insert(0, '<a href="#overview">读数说明</a>')
+    elif mode == "benchmark":
+        from market.benchmark_charts import overview
 
         images.insert(0, overview(tables))
         links.insert(0, '<a href="#overview">读数说明</a>')

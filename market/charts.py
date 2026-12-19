@@ -26,6 +26,7 @@ NOTICES = {
     "formal": "已核验人工裁定  /  条件关联",
     "forest": "v03 辅助试算  /  标签未冻结",
     "assisted": "v04-ai   /   AI 辅助冻结   ·   条件关联",
+    "benchmark": "v04-ai   /   AI 辅助冻结   ·   基准对照",
     "assisted_forest": "v04-ai   /   AI 辅助冻结   ·   森林探索",
     "audit": "样本核验  /  不含个股收益",
 }

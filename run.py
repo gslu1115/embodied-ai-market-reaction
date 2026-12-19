@@ -33,6 +33,7 @@ def parse_args(argv):
         ("preview", "仅用连续特征联调，不读取人工标注"),
         ("forest", "仅对 v03 辅助表做因果森林试算，保持未冻结状态"),
         ("assisted", "核对 v04-ai 冻结清单，独立分析广义与人形项目阶段"),
+        ("benchmark", "对照三日持有收益、沪深 300、样本等权均值与同行均值"),
         ("formal", "核验证据及冻结状态后进行正式分析"),
         ("demo", "用合成数据验证全部图表和模型"),
     ]:
@@ -52,7 +53,7 @@ def parse_args(argv):
             p.add_argument(
                 "--labels", type=Path, required=True, help="含文本特征和阶段标签的私有交付目录"
             )
-        if command == "assisted":
+        if command in ("assisted", "benchmark"):
             p.add_argument("--labels", type=Path, required=True, help="v04-ai 私有冻结目录")
             p.add_argument("--seal", required=True, help="冻结时另行记录的 SHA256.json 文件摘要")
         if command == "forest":
@@ -64,7 +65,7 @@ def parse_args(argv):
             )
         if command in ("forest", "assisted"):
             p.add_argument("--repeats", type=int, default=50, help="森林连续分折种子个数，默认 50")
-        if command in ("demo", "preview", "formal", "forest", "assisted"):
+        if command in ("demo", "preview", "formal", "forest", "assisted", "benchmark"):
             p.add_argument("--seed", type=int, default=20261117)
         if command in ("demo", "formal", "assisted"):
             p.add_argument(

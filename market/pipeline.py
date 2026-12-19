@@ -95,7 +95,19 @@ def assisted_tables(args, checked, snapshot, settings, metadata):
         "分组": "广义、人形按各自项目阶段比较。仅筛人形相关性时保留广义阶段。",
     }
     metadata["标注状态"] = features["标注状态"].value_counts().to_dict()
-    tables = estimate(joined, checked.panel.daily, settings)
+    if args.command == "benchmark":
+        from market.benchmarks import PEER_MINIMA, benchmark_tables
+
+        metadata["辅助分析"]["分组"] = "广义阶段 2、3 减阶段 1。样本均值纳入主表全部三日可用公司。"
+        metadata["基准对照"] = {
+            "日期": "2026-11-16 收盘至 2026-11-19 收盘",
+            "同行最少家数": PEER_MINIMA,
+            "同行范围": "主表三日可用公司，同一行业，剔除自身",
+            "指数行情SHA256": fingerprint(snapshot / "行情" / "000300.csv"),
+        }
+        tables = benchmark_tables(joined, checked.panel.daily, checked.panel.market_daily, settings)
+    else:
+        tables = estimate(joined, checked.panel.daily, settings)
     if metadata["因果森林"]:
         samples = comparison_populations(joined)
         tables.update(trial(samples, settings, args.repeats, metadata))
@@ -128,7 +140,7 @@ def execute(args) -> Path:
         if mode == "audit":
             folder.mkdir(parents=True, exist_ok=True)
             audit_files = save_audit(folder, checked)
-        elif mode == "assisted":
+        elif mode in ("assisted", "benchmark"):
             tables = assisted_tables(args, checked, snapshot, settings, metadata)
             if metadata["输入SHA256"] != input_hashes(snapshot, args.delivery, labels):
                 raise ValueError("计算期间联调或市场表发生变化")
@@ -164,6 +176,10 @@ def execute(args) -> Path:
         from market.assisted_charts import assisted_charts
 
         figures = assisted_charts(tables, counts)
+    elif mode == "benchmark":
+        from market.benchmark_charts import benchmark_charts
+
+        figures = benchmark_charts(tables)
     else:
         figures = study_charts(mode, tables, counts)
     images = [] if args.tables_only else render(folder / "图表", figures)
