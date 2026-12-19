@@ -23,7 +23,8 @@ private/
 !holdings.csv
 !sample/*.csv
 !results/*.csv
-!evaluation/*.csv
+/evaluation/
+!results/预评估/*.csv
 *.json
 !funds.json
 !report_urls.json
@@ -36,7 +37,12 @@ private/
 /持仓来源/
 /复算输出/
 /02_独立标注/
-/03_数据与程序/
+/03_数据与程序/*
+!/03_数据与程序/文本交付/
+!03_数据与程序/文本交付/*/文本特征_联调.csv
+!03_数据与程序/文本交付/*/公司清单.csv
+!03_数据与程序/文本交付/*/变更表.csv
+!03_数据与程序/文本交付/*/BGE入选段落.csv
 /output/
 /work/
 

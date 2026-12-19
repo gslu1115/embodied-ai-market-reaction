@@ -1,0 +1,7 @@
+PyMuPDF==1.27.2.3
+requests==2.34.2
+numpy==2.2.4
+scikit-learn==1.8.0
+onnxruntime==1.21.1
+tokenizers==0.21.1
+matplotlib==3.10.1

@@ -35,9 +35,7 @@ def parse(text):
             raise ValueError(f"Nonconsecutive ranks in {section}")
         for rank, code, name, weight in rows:
             if code.startswith(("0", "3", "6")) and Decimal(weight) >= MIN_WEIGHT:
-                parsed.append(
-                    (section, rank, code, name.strip().replace(" ", ""), weight)
-                )
+                parsed.append((section, rank, code, name.strip().replace(" ", ""), weight))
     if not parsed:
         raise ValueError("No eligible holdings, check source format")
     return parsed
