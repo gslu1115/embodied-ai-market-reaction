@@ -6,13 +6,50 @@ import numpy as np
 import pandas as pd
 
 from classify import load_scores, summarize
-from corpus import RESULTS, rows, save
-from evaluate import charts, comparison, test_set
-from market.contract import SEMANTIC, aligned_features, keyed, read_features
+from corpus import RESULTS, rows
+from evaluate import export_comparison, test_set
+from market.assisted_labels import STATUS, VERSION, read_assisted, verify_release
+from market.contract import BROAD, SEMANTIC, aligned_features, keyed, read_features
 from market.snapshot import save_json
 
 
-def compare_text(workspace: Path, delivery: Path, labels: Path | None) -> dict:
+def assisted_reference(predictions, features: pd.DataFrame) -> tuple[list, dict]:
+    """Diagnostic only. Never change reference status or use a predicted stage as a label."""
+    predicted = pd.DataFrame(predictions).set_index("代码", verify_integrity=True).sort_index()
+    if (
+        not features["标注状态"].eq(STATUS).all()
+        or not features[BROAD].isin(["0", "1", "2", "3", "U"]).all()
+        or not predicted["数据集"].equals(features["数据集"])
+    ):
+        raise ValueError("辅助阶段、状态或公司划分不一致")
+    stages = features.loc[features["数据集"].eq("测试"), BROAD]
+    known = stages[stages.ne("U")]
+    if known.empty:
+        raise ValueError("没有可供对照的明确辅助测试阶段")
+    selected = [(int(value), predicted.loc[code].to_dict()) for code, value in known.items()]
+    return selected, {
+        "版本": VERSION,
+        "双人独立人工冻结": False,
+        "测试公司": len(stages),
+        "参考阶段U": len(stages) - len(known),
+        "辅助对照公司": len(known),
+    }
+
+
+def compare_text(
+    workspace: Path,
+    delivery: Path,
+    labels: Path | None,
+    *,
+    assisted_labels: Path | None = None,
+    seal: str | None = None,
+) -> dict:
+    if labels is not None and assisted_labels is not None:
+        raise ValueError("人工与辅助对照必须分开运行")
+    if (assisted_labels is None) != (seal is None):
+        raise ValueError("请同时提供 --assisted-labels 和 --seal")
+    if assisted_labels is not None:
+        verify_release(assisted_labels, seal)
     docs, scores = load_scores()
     summary, top, predictions, _ = summarize(docs, scores)
     reference = keyed(RESULTS / "语义强度.csv")
@@ -56,16 +93,20 @@ def compare_text(workspace: Path, delivery: Path, labels: Path | None) -> dict:
     # Different ONNX CPU kernels can change the last displayed decimal.
     if changed or any(s.isna().any() or s.max() > 1.01e-6 for s in errors.values()):
         raise ValueError(f"文本复现差异超过容差，请核对数据和模型版本。{stats}")
-    out = workspace / "text_check"
+    out = workspace / ("text_check_assisted" if assisted_labels is not None else "text_check")
     out.mkdir(parents=True, exist_ok=True)
     if labels is not None:
         aligned_features(labels, features, workspace / "snapshot")
         test = test_set(predictions, rows(labels / "阶段标签.csv"), provisional=False)
-        metrics, by_stage, matrices = comparison(test)
-        save(out / "模型对比.csv", metrics)
-        save(out / "分类指标.csv", by_stage)
-        charts(metrics, matrices, "已冻结人工标签", out)
+        export_comparison(test, out, "已冻结人工标签")
         stats["人工测试公司"] = len(test)
+    elif assisted_labels is not None:
+        frozen = read_assisted(assisted_labels, seal, delivery, workspace / "snapshot", features)
+        test, counts = assisted_reference(predictions, frozen)
+        title = f"{VERSION} AI 辅助对照，未经双人独立人工确认"
+        export_comparison(test, out, title, source=title)
+        stats.update(counts)
+        stats["清单SHA256"] = seal.lower()
     save_json(out / "交叉复现.json", stats)
     print("文本交叉核对", stats)
     return stats

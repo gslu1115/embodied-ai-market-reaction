@@ -38,7 +38,9 @@ def comparison(selected):
     truth = [t for t, _ in selected]
     tables, details, matrices = [], [], {}
     for model in METHODS:
-        pred = [int(r[model]) if r[model] in ("0", "1", "2", "3") else 4 for _, r in selected]
+        # summarize() emits integers, whereas the same predictions read from CSV are strings.
+        labels = ["" if row[model] is None else str(row[model]) for _, row in selected]
+        pred = [int(label) if label in ("0", "1", "2", "3") else 4 for label in labels]
         p, r, f, n = precision_recall_fscore_support(
             truth, pred, labels=[0, 1, 2, 3], zero_division=0
         )
@@ -53,8 +55,8 @@ def comparison(selected):
                 "宏精确率": p.mean(),
                 "宏召回率": r.mean(),
                 "宏F1": f.mean(),
-                "预测U": sum(row[model] == "U" for _, row in selected),
-                "无预测": sum(not row[model] for _, row in selected),
+                "预测U": labels.count("U"),
+                "无预测": labels.count(""),
             }
         )
         for j in range(4):
@@ -169,27 +171,32 @@ def charts(tables, matrices, title, folder):
     plt.close(fig)
 
 
+def export_comparison(test, folder, title, *, source=None):
+    """Export aggregate diagnostics. Keep public CSV schemas when no source is requested."""
+    tables, details, matrices = comparison(test)
+    matrix_rows = [
+        {
+            "方法": m,
+            "参考阶段": i,
+            **dict(zip(["预测0", "预测1", "预测2", "预测3", "预测U或空"], line)),
+        }
+        for m, a in matrices.items()
+        for i, line in enumerate(a)
+    ]
+    for name, data in (("模型对比", tables), ("分类指标", details), ("混淆矩阵", matrix_rows)):
+        if source is not None:
+            data = [{**row, "对照口径": source} for row in data]
+        save(folder / (name + ".csv"), data)
+    charts(tables, matrices, title, folder)
+    return tables
+
+
 def run(reference, provisional, folder):
     if not reference.exists():
         raise FileNotFoundError(reference)
     test = test_set(rows(CACHE / "模型结果.csv"), rows(reference), provisional)
-    tables, details, matrices = comparison(test)
-    save(folder / "模型对比.csv", tables)
-    save(folder / "分类指标.csv", details)
-    save(
-        folder / "混淆矩阵.csv",
-        [
-            {
-                "方法": m,
-                "参考阶段": i,
-                **dict(zip(["预测0", "预测1", "预测2", "预测3", "预测U或空"], line)),
-            }
-            for m, a in matrices.items()
-            for i, line in enumerate(a)
-        ],
-    )
     title = "AI 双轮预标注对照，未经人工冻结" if provisional else "双人已冻结标签"
-    charts(tables, matrices, title, folder)
+    tables = export_comparison(test, folder, title)
     print(title, len(test), [(t["方法"], round(t["宏F1"], 4)) for t in tables])
 
 

@@ -19,7 +19,10 @@ def parse_args(argv):
     compare = commands.add_parser("verify-text", help="用本机检索缓存核对 A 的语义特征与入选段落")
     compare.add_argument("--delivery", type=Path, default=DEFAULT_DELIVERY)
     compare.add_argument("--workspace", type=Path, default=DEFAULT_WORKSPACE)
-    compare.add_argument("--labels", type=Path, help="可选，带人工冻结证据的交付目录")
+    reference = compare.add_mutually_exclusive_group()
+    reference.add_argument("--labels", type=Path, help="可选，带人工冻结证据的交付目录")
+    reference.add_argument("--assisted-labels", type=Path, help="仅与 v04-ai 辅助判读对照")
+    compare.add_argument("--seal", help="与 --assisted-labels 同用的冻结清单摘要")
     review = commands.add_parser("review", help="生成本地 D 表及只读盲标索引")
     review.add_argument("--workspace", type=Path, default=DEFAULT_WORKSPACE)
     review.add_argument("--delivery", type=Path, default=DEFAULT_DELIVERY)
@@ -74,7 +77,13 @@ def dispatch(options):
     if options.command == "verify-text":
         from market.reproduction import compare_text
 
-        compare_text(options.workspace, options.delivery, options.labels)
+        compare_text(
+            options.workspace,
+            options.delivery,
+            options.labels,
+            assisted_labels=options.assisted_labels,
+            seal=options.seal,
+        )
         return
     if options.command == "review":
         from market.blind import build
