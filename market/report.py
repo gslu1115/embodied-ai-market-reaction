@@ -1,0 +1,76 @@
+"""Write only aggregate tables and a standalone HTML report with embedded charts."""
+
+from base64 import b64encode
+from html import escape
+from pathlib import Path
+from string import Template
+
+import pandas as pd
+
+from market.charts import NOTICES
+
+TITLES = {
+    "audit": "公司样本与交易窗口核验",
+    "demo": "模拟实验与算法验证",
+    "preview": "文本特征与市场反应联调",
+    "formal": "业务阶段与市场反应",
+}
+INTRO = {
+    "audit": "逐一核对原始日线、三季报日期和两项 ROE 校订。可用性仅反映数据完整性。",
+    "demo": "全部公司和收益均为模拟生成。三日阶段差的总体均值设为 1.60 个百分点，人形直接相关企业的阶段差多 0.90 个百分点。此页仅用于检查分析流程。",
+    "preview": "尚未合并人工阶段。仅用共同样本调试词频和 BGE 两个连续变量，结果不能作为研究结论。",
+    "formal": "仅对已冻结的阶段 1 与阶段 2、3 做主比较。正值表示验证交付组收益较高。关联无法证明因果关系。",
+}
+
+
+def report(
+    folder: Path,
+    mode: str,
+    pictures: list[Path],
+    tables: dict[str, pd.DataFrame],
+    seed: int,
+    counts: dict | None = None,
+) -> tuple[Path, list[Path]]:
+    outputs = [*pictures, *(p.with_suffix(".svg") for p in pictures)]
+    images, links = [], []
+    for i, path in enumerate(pictures):
+        title = escape(path.stem)
+        links.append(f'<a href="#fig{i}">{title}</a>')
+        encoded = b64encode(path.read_bytes()).decode("ascii")
+        images.append(
+            f'<figure id="fig{i}"><img alt="{title}" src="data:image/png;base64,{encoded}"></figure>'
+        )
+
+    sections = []
+    if counts:
+        totals = {k: v for k, v in counts.items() if isinstance(v, int)}
+        tables = {"覆盖记录": pd.DataFrame([totals]), **tables}
+    for name, table in tables.items():
+        if table.empty:
+            continue
+        file = folder / f"{name}.csv"
+        table.assign(运行模式=NOTICES[mode]).to_csv(
+            file, index=False, encoding="utf-8-sig", float_format="%.10g"
+        )
+        outputs.append(file)
+        html = table.to_html(index=False, na_rep="—", border=0, float_format=lambda x: f"{x:.5g}")
+        sections.append(
+            f"<details><summary>{escape(name)} <span>{len(table)} 行</span></summary>"
+            f'<div class="scroll">{html}</div></details>'
+        )
+
+    template = Template(Path(__file__).with_name("report.html").read_text(encoding="utf8"))
+    path = folder / "报告.html"
+    path.write_text(
+        template.substitute(
+            title=TITLES[mode],
+            mode=NOTICES[mode],
+            intro=INTRO[mode],
+            seed=seed,
+            links="".join(links),
+            plots="".join(images),
+            tables="".join(sections),
+        ),
+        encoding="utf8",
+    )
+    return path, [path, *outputs]

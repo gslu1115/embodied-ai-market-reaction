@@ -9,8 +9,6 @@ import requests
 
 ROOT = Path(__file__).resolve().parent
 base = "https://datacenter-web.eastmoney.com/api/data/v1/get"
-with (ROOT / "pool.csv").open(encoding="utf-8-sig") as f:
-    codes = sorted({r["代码"] for r in csv.DictReader(f)})
 cols = {
     "balance": (
         "RPT_DMSK_FN_BALANCE",
@@ -25,8 +23,11 @@ cols = {
 }
 
 
-def download(key, source, dt, columns):
-    target = ROOT / (key + ".json")
+def download(key, source, dt, columns, *, codes=None, root=ROOT):
+    if codes is None:
+        with (root / "pool.csv").open(encoding="utf-8-sig") as f:
+            codes = sorted({r["代码"] for r in csv.DictReader(f)})
+    target = root / (key + ".json")
     data = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
     groups = [c for c in codes if c not in data]
     for start in range(0, len(groups), 60):
@@ -43,11 +44,14 @@ def download(key, source, dt, columns):
             "sortTypes": "1",
             "filter": "(" + dt + "='2026-09-30')" + condition,
         }
-        r = requests.get(base, params=req, timeout=16).json()
+        response = requests.get(base, params=req, timeout=16)
+        response.raise_for_status()
+        r = response.json()
         if not r["success"]:
             raise RuntimeError(str(r["message"]))
         for obs in r["result"]["data"]:
-            assert obs[dt][:10] == "2026-09-30" and obs["SECURITY_CODE"] in batch
+            if obs[dt][:10] != "2026-09-30" or obs["SECURITY_CODE"] not in batch:
+                raise ValueError("Unexpected quarter or code")
             data[obs["SECURITY_CODE"]] = obs
         target.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf8")
         time.sleep(0.45)

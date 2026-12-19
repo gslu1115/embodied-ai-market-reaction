@@ -81,7 +81,14 @@ def main():
     root = args.data.resolve()
     corrections = json.loads((here / "roe_sources.json").read_text(encoding="utf8"))
     output_dir = root / "复算输出"
-    output_dir.mkdir(exist_ok=True)
+    rebuild(root, output_dir, corrections)
+    if args.verify:
+        verify(root, output_dir)
+
+
+def rebuild(root, output_dir, corrections):
+    """Reconstruct the seven tables without reading CLI state or changing the inputs."""
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     market, _ = prices(root, "000300")
     dates = sorted(market)
@@ -163,9 +170,10 @@ def main():
             bal["NOTICE_DATE"][:10], prof["NOTICE_DATE"][:10], str(prof["UPDATE_DATE"] or "")[:10]
         )
         roe, origin = get_roe(code, prof, corrections, cut)
+        assets = bal["TOTAL_ASSETS"]
         financials = [
-            bal["INDUSTRY_NAME"],
-            math.log(bal["TOTAL_ASSETS"]),
+            bal["INDUSTRY_NAME"] or None,
+            math.log(assets) if assets is not None and assets > 0 else None,
             bal["DEBT_ASSET_RATIO"],
             roe,
             prof["YSTZ"],
@@ -289,19 +297,20 @@ def main():
         json.dumps(out, ensure_ascii=False, indent=2), encoding="utf8"
     )
 
-    if args.verify:
-        tables = sorted(output_dir.glob("0?_*.csv"))
-        if len(tables) != 7:
-            raise ValueError("Expected seven generated tables")
-        for p in tables:
-            a, b = read(root, p.name), read(root, p)
-            if len(a) != len(b) or any(
-                x.keys() != y.keys() or not all(same(x[k], y[k]) for k in x) for x, y in zip(a, b)
-            ):
-                raise ValueError("Reproduction mismatch: " + p.name)
-        if load(root, "counts.json") != load(output_dir, "counts.json"):
-            raise ValueError("Reproduction mismatch: counts.json")
-        print("OK - 7 tables and counts match.")
+
+def verify(root, output_dir):
+    tables = sorted(output_dir.glob("0?_*.csv"))
+    if len(tables) != 7:
+        raise ValueError("Expected seven generated tables")
+    for p in tables:
+        a, b = read(root, p.name), read(root, p)
+        if len(a) != len(b) or any(
+            x.keys() != y.keys() or not all(same(x[k], y[k]) for k in x) for x, y in zip(a, b)
+        ):
+            raise ValueError("Reproduction mismatch: " + p.name)
+    if load(root, "counts.json") != load(output_dir, "counts.json"):
+        raise ValueError("Reproduction mismatch: counts.json")
+    print("OK - 7 tables and counts match.")
 
 
 if __name__ == "__main__":
