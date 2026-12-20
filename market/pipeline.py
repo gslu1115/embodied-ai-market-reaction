@@ -119,6 +119,41 @@ def diagnostic_tables(companies, settings, repeats, metadata):
     return {diagnostics.RUNS: runs, diagnostics.SUMMARY: diagnostics.summarize(runs)}
 
 
+def control_tables(joined, args, snapshot, settings, metadata):
+    from market import control_features, controls, nuisance
+    from market.assisted_study import select_stages
+    from market.samples import PRIMARY
+
+    sample = select_stages(joined, PRIMARY)
+    inputs = (snapshot, sample.index, args.supplement)
+    before = control_features.source_digest(*inputs)
+    extra, reasons = control_features.build(*inputs)
+    study = controls.prepare(sample, extra)
+    tables = controls.run(study, settings, args.repeats)
+    if control_features.source_digest(*inputs) != before:
+        raise ValueError("运行中控制项原始输入变动，请核对快照")
+    metadata["Git提交"] = git_revision()
+    metadata["辅助分析"].update(
+        {
+            "分组": "固定广义阶段共同样本，验证交付组减研发组，三日 CAR",
+            "重复次数": args.repeats,
+            "主种子": settings.seed,
+            "末种子": settings.seed + args.repeats - 1,
+            "分折": "外层和内层均整行业留出，按公司汇总折外误差，按行业聚类推断",
+            "内层折数": nuisance.INNER,
+            "候选参数": nuisance.GRID,
+            "控制项原始输入SHA256": before,
+            "额外快照": args.supplement is not None,
+            "各方案控制项": {name: list(frame) for name, frame in study.designs.items()},
+            "入选前": len(sample),
+            "补充项排除原因": reasons,
+            **study.sizes,
+            "估计受限行数": int(tables[controls.RUNS]["限制"].ne("").sum()),
+        }
+    )
+    return tables
+
+
 def assisted_tables(args, checked, snapshot, settings, metadata):
     """Read the pinned release once, and fail closed if inputs change during estimation."""
     if metadata["因果森林"] and args.repeats < 1:
@@ -134,6 +169,8 @@ def assisted_tables(args, checked, snapshot, settings, metadata):
     metadata["标注状态"] = features["标注状态"].value_counts().to_dict()
     if args.command == "diagnostics":
         tables = diagnostic_tables(joined, settings, args.repeats, metadata)
+    elif args.command == "controls":
+        tables = control_tables(joined, args, snapshot, settings, metadata)
     elif args.command == "benchmark":
         from market.benchmarks import PEER_MINIMA, benchmark_tables
 
@@ -179,7 +216,7 @@ def execute(args) -> Path:
         if mode == "audit":
             folder.mkdir(parents=True, exist_ok=True)
             audit_files = save_audit(folder, checked)
-        elif mode in ("assisted", "benchmark", "diagnostics"):
+        elif mode in ("assisted", "benchmark", "diagnostics", "controls"):
             tables = assisted_tables(args, checked, snapshot, settings, metadata)
             if metadata["输入SHA256"] != input_hashes(snapshot, args.delivery, labels):
                 raise ValueError("计算期间联调或市场表发生变化")
@@ -223,6 +260,10 @@ def execute(args) -> Path:
         from market.diagnostic_charts import diagnostic_charts
 
         figures = diagnostic_charts(tables)
+    elif mode == "controls":
+        from market.control_charts import control_charts
+
+        figures = control_charts(tables, settings.seed)
     else:
         figures = study_charts(mode, tables, counts)
     images = [] if args.tables_only else render(folder / "图表", figures)
