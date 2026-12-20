@@ -1,6 +1,7 @@
 """Coordinate private inputs and reproducible outputs. No estimator reads disk."""
 
 import platform
+import subprocess
 from dataclasses import asdict
 from hashlib import sha256
 from importlib.metadata import version
@@ -23,6 +24,22 @@ from market.snapshot import prepare_snapshot, save_json
 
 def fingerprint(path: Path) -> str:
     return sha256(path.read_bytes()).hexdigest()
+
+
+def git_revision() -> str:
+    """A program archive may lack Git. Do not attribute it to a parent checkout."""
+    root = Path(__file__).resolve().parents[1]
+    if (root / ".git").exists():
+        try:
+            return subprocess.check_output(
+                ["git", "rev-parse", "--verify", "HEAD"],
+                cwd=root,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    return "未取得 Git 提交"
 
 
 def provenance(mode: str, settings: Settings, explore: bool) -> dict:
@@ -82,6 +99,26 @@ def trial(samples, settings, repeats, metadata):
     return summarize(samples, scores, strata)
 
 
+def diagnostic_tables(companies, settings, repeats, metadata):
+    from market import diagnostics
+
+    metadata["Git提交"] = git_revision()
+    runs = diagnostics.repeat(companies, settings, repeats)
+    limited = runs.loc[runs["限制"].ne(""), ["种子", "模型", "设定", "限制"]]
+    metadata["辅助分析"].update(
+        {
+            "分组": "广义阶段 1 对照阶段 2、3，固定三日 CAR 和完整控制项共同样本",
+            "主种子": settings.seed,
+            "末种子": settings.seed + repeats - 1,
+            "重复次数": repeats,
+            "分折": "按代码排序，按阶段二元组别分层，同一种子的全部设定共用分折",
+            "实际折数": sorted(runs["折数"].unique().tolist()),
+            "失败与限制": limited.to_dict("records"),
+        }
+    )
+    return {diagnostics.RUNS: runs, diagnostics.SUMMARY: diagnostics.summarize(runs)}
+
+
 def assisted_tables(args, checked, snapshot, settings, metadata):
     """Read the pinned release once, and fail closed if inputs change during estimation."""
     if metadata["因果森林"] and args.repeats < 1:
@@ -95,7 +132,9 @@ def assisted_tables(args, checked, snapshot, settings, metadata):
         "分组": "广义、人形按各自项目阶段比较。仅筛人形相关性时保留广义阶段。",
     }
     metadata["标注状态"] = features["标注状态"].value_counts().to_dict()
-    if args.command == "benchmark":
+    if args.command == "diagnostics":
+        tables = diagnostic_tables(joined, settings, args.repeats, metadata)
+    elif args.command == "benchmark":
         from market.benchmarks import PEER_MINIMA, benchmark_tables
 
         metadata["辅助分析"]["分组"] = "广义阶段 2、3 减阶段 1。样本均值纳入主表全部三日可用公司。"
@@ -140,7 +179,7 @@ def execute(args) -> Path:
         if mode == "audit":
             folder.mkdir(parents=True, exist_ok=True)
             audit_files = save_audit(folder, checked)
-        elif mode in ("assisted", "benchmark"):
+        elif mode in ("assisted", "benchmark", "diagnostics"):
             tables = assisted_tables(args, checked, snapshot, settings, metadata)
             if metadata["输入SHA256"] != input_hashes(snapshot, args.delivery, labels):
                 raise ValueError("计算期间联调或市场表发生变化")
@@ -180,6 +219,10 @@ def execute(args) -> Path:
         from market.benchmark_charts import benchmark_charts
 
         figures = benchmark_charts(tables)
+    elif mode == "diagnostics":
+        from market.diagnostic_charts import diagnostic_charts
+
+        figures = diagnostic_charts(tables)
     else:
         figures = study_charts(mode, tables, counts)
     images = [] if args.tables_only else render(folder / "图表", figures)

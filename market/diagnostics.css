@@ -1,0 +1,10 @@
+.zoom{display:none}
+@media screen and (max-width:760px){
+  .zoom{display:block;padding:12px;font-size:14px;color:var(--slate);cursor:pointer}
+  .zoom input{accent-color:var(--teal);vertical-align:middle}
+  .plot{overflow-x:auto}
+  .zoom:has(input:checked)+.plot img{width:880px}
+  #overview table{font-size:clamp(11px,3.2vw,14px)}
+  #overview th,#overview td{padding:8px 3px}
+  #overview td:first-child{white-space:normal;line-height:1.4}
+}
