@@ -5,7 +5,7 @@ from warnings import catch_warnings, simplefilter
 
 import numpy as np
 from sklearn.exceptions import ConvergenceWarning
-from sklearn.linear_model import Lasso, LogisticRegression, Ridge
+from sklearn.linear_model import HuberRegressor, Lasso, LogisticRegression, Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -16,6 +16,8 @@ SPARSE = "L1 筛选"
 ADAPTIVE = "分别选模"
 BLOCKS = "按任务选变量组"
 INNER = 3
+HUBER = "Huber"
+HUBER_GRID = (1, 10, 30, 100, 300)
 # Ridge and Lasso use alpha. Logistic regression uses inverse penalty C.
 GRID = {
     "收益": {"L1": (0.03, 0.1, 0.3, 1.0, 3.0), "L2": (1, 10, 30, 100, 300)},
@@ -43,7 +45,7 @@ class Candidate:
                     tol=1e-6,
                 )
                 if binary
-                else Lasso(alpha=self.penalty, max_iter=10000, tol=1e-6)
+                else Lasso(alpha=self.penalty, max_iter=60000, tol=1e-6)
             )
         elif self.family == "L2":
             model = (
@@ -51,6 +53,8 @@ class Candidate:
                 if binary
                 else Ridge(alpha=self.penalty)
             )
+        elif self.family == HUBER and not binary:
+            model = HuberRegressor(epsilon=1.35, alpha=self.penalty, max_iter=2000)
         else:
             raise ValueError("未知辅助预测模型")
         return make_pipeline(StandardScaler(), model)
@@ -88,7 +92,7 @@ def select(x, target, inner, task, settings):
     }, loss
 
 
-def _nested_splits(d, industries, outer, settings):
+def nested_splits(d, industries, outer, settings):
     """Inner indices are relative to the current outer training set."""
     seen = np.zeros(len(d), dtype=bool)
     for fold, (train, held) in enumerate(outer, 1):
@@ -105,12 +109,44 @@ def _nested_splits(d, industries, outer, settings):
         raise ValueError("嵌套交叉拟合预测不完整")
 
 
+def fit_grid(frame, target, splits, settings, *, binary=False, family="L1"):
+    """Cross-fit one target and return only aggregate decisions alongside the predictions."""
+    if family == HUBER and not binary:
+        grid = HUBER_GRID
+    elif family == "L1":
+        grid = GRID["组别" if binary else "收益"][family]
+    else:
+        raise ValueError("不支持该目标和学习器组合")
+    x = frame.to_numpy(float)
+    candidates = [Candidate(family, p) for p in grid]
+    predictions = np.full(len(target), np.nan)
+    choices = []
+    for fold, train, held, inner in splits:
+        losses = {m: _loss(m, x[train], target[train], inner, binary, settings) for m in candidates}
+        best = min(losses, key=losses.get)
+        predictions[held], fitted = _predict(best, x, target, train, held, binary, settings)
+        nonzero = np.abs(fitted[-1].coef_.ravel()) > 1e-9
+        choices.append(
+            {
+                "折号": fold,
+                "学习器": family,
+                "参数": best.penalty,
+                "内层均方误差": losses[best],
+                "非零列数": int(nonzero.sum()),
+                "非零特征": "、".join(frame.columns[nonzero]) if family == "L1" else "",
+            }
+        )
+    if not np.isfinite(predictions).all():
+        raise InsufficientData("嵌套预测覆盖不足")
+    return predictions, choices
+
+
 def cross_fit_blocks(designs, y, d, industries, outer, settings):
     """Exploratory block selection. Fix the penalties and always keep the core controls."""
     matrices = {key: frame.to_numpy(float) for key, frame in designs.items()}
     predictions = np.full((2, len(d)), np.nan)
     records = []
-    for fold, train, held, inner in _nested_splits(d, industries, outer, settings):
+    for fold, train, held, inner in nested_splits(d, industries, outer, settings):
         for j, (task, target) in enumerate((("收益", y), ("组别", d))):
             candidate = Candidate("L2", dml.LOGISTIC_C if j else dml.RIDGE_ALPHA)
             losses = {
@@ -140,7 +176,7 @@ def cross_fit(frame, y, d, industries, outer, settings):
     x = frame.to_numpy(float)
     predictions = {mode: np.full((2, len(d)), np.nan) for mode in (SPARSE, ADAPTIVE)}
     records = []
-    for fold, train, held, inner in _nested_splits(d, industries, outer, settings):
+    for fold, train, held, inner in nested_splits(d, industries, outer, settings):
         for j, (task, target) in enumerate((("收益", y), ("组别", d))):
             winners, losses = select(x[train], target[train], inner, task, settings)
             fitted = {}

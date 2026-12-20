@@ -119,6 +119,40 @@ def diagnostic_tables(companies, settings, repeats, metadata):
     return {diagnostics.RUNS: runs, diagnostics.SUMMARY: diagnostics.summarize(runs)}
 
 
+def risk_tables(study, joined, cohort, snapshot, settings, repeats, metadata):
+    from corpus import ROOT
+    from market import controls, nuisance, risk_models as risk, risk_study, theme_risk
+
+    folder = snapshot.parent / "history"
+    x = study.designs[controls.FULL]
+    holdings = ROOT / "holdings.csv"
+    holding_hash = fingerprint(holdings)
+    before = risk.digest(folder, joined.index)
+    weights = theme_risk.read_weights(holdings, joined["来源主题"])
+    panel = risk.load_panel(folder, snapshot, joined.index, x.index)
+    # Exclude even the stage companies removed by the complete-case filters.
+    peer = risk.industry_car(joined, cohort).loc[x.index]
+    tables = risk_study.run(study, panel, peer, weights, settings, repeats)
+    if risk.digest(folder, joined.index) != before or holding_hash != fingerprint(holdings):
+        raise ValueError("计算期间长期行情或持仓发生变化，请核对快照")
+    metadata["长期风险"] = {
+        "行情SHA256": before,
+        "持仓SHA256": holding_hash,
+        "持仓主题": list(weights),
+        "剔除自身后最低权重覆盖率": theme_risk.MIN_WEIGHT_SHARE,
+        "估计窗口与最低天数": risk.MIN_DAYS,
+        "长期风险特征": risk.LOADINGS,
+        "沪深300三日涨跌幅之和": panel.event_market,
+        "中证机器人三日相对沪深300": panel.event_spread,
+        "事前日收益核对最大绝对差": panel.overlap_max,
+        "事前日收益核对绝对差中位数": panel.overlap_median,
+        "同行基准": f"排除广义阶段全体后，每个行业至少 {risk.MIN_PEERS} 家可用公司",
+        "预测限定": "Huber 和四模型等权只考察收益预测，不用于 DML 推断",
+        "Huber惩罚": nuisance.HUBER_GRID,
+    }
+    return tables
+
+
 def control_tables(joined, args, snapshot, settings, metadata):
     from market import control_features, controls, nuisance
     from market.assisted_study import select_stages
@@ -129,7 +163,23 @@ def control_tables(joined, args, snapshot, settings, metadata):
     before = control_features.source_digest(*inputs)
     extra, reasons = control_features.build(*inputs)
     study = controls.prepare(sample, extra)
-    tables = controls.run(study, settings, args.repeats)
+    if args.command == "risk":
+        from market import risk_study
+
+        tables = risk_tables(
+            study, joined, sample.index, snapshot, settings, args.repeats, metadata
+        )
+        runs = tables[risk_study.RUNS]
+        grids = {key: {"L1": grid["L1"]} for key, grid in nuisance.GRID.items()}
+        designs = {controls.FULL: study.designs[controls.FULL]}
+    else:
+        tables = controls.run(study, settings, args.repeats)
+        runs = tables[controls.RUNS]
+        grids = nuisance.GRID
+        designs = study.designs
+        metadata["辅助分析"]["按任务选变量组"] = (
+            "探索性追加。固定原正则化参数，两项任务在内层独立选择控制项组合。"
+        )
     if control_features.source_digest(*inputs) != before:
         raise ValueError("运行中控制项原始输入变动，请核对快照")
     metadata["Git提交"] = git_revision()
@@ -141,15 +191,14 @@ def control_tables(joined, args, snapshot, settings, metadata):
             "末种子": settings.seed + args.repeats - 1,
             "分折": "外层和内层均整行业留出，按公司汇总折外误差，按行业聚类推断",
             "内层折数": nuisance.INNER,
-            "候选参数": nuisance.GRID,
-            "按任务选变量组": "探索性追加。固定原正则化参数，两项任务在内层独立选择控制项组合。",
+            "候选参数": grids,
             "控制项原始输入SHA256": before,
             "额外快照": args.supplement is not None,
-            "各方案控制项": {name: list(frame) for name, frame in study.designs.items()},
+            "各方案控制项": {name: list(frame) for name, frame in designs.items()},
             "入选前": len(sample),
             "补充项排除原因": reasons,
             **study.sizes,
-            "估计受限行数": int(tables[controls.RUNS]["限制"].ne("").sum()),
+            "估计受限行数": int(runs["限制"].ne("").sum()),
         }
     )
     return tables
@@ -170,7 +219,7 @@ def assisted_tables(args, checked, snapshot, settings, metadata):
     metadata["标注状态"] = features["标注状态"].value_counts().to_dict()
     if args.command == "diagnostics":
         tables = diagnostic_tables(joined, settings, args.repeats, metadata)
-    elif args.command == "controls":
+    elif args.command in ("controls", "risk"):
         tables = control_tables(joined, args, snapshot, settings, metadata)
     elif args.command == "benchmark":
         from market.benchmarks import PEER_MINIMA, benchmark_tables
@@ -217,7 +266,7 @@ def execute(args) -> Path:
         if mode == "audit":
             folder.mkdir(parents=True, exist_ok=True)
             audit_files = save_audit(folder, checked)
-        elif mode in ("assisted", "benchmark", "diagnostics", "controls"):
+        elif mode in ("assisted", "benchmark", "diagnostics", "controls", "risk"):
             tables = assisted_tables(args, checked, snapshot, settings, metadata)
             if metadata["输入SHA256"] != input_hashes(snapshot, args.delivery, labels):
                 raise ValueError("计算期间联调或市场表发生变化")
@@ -261,6 +310,10 @@ def execute(args) -> Path:
         from market.diagnostic_charts import diagnostic_charts
 
         figures = diagnostic_charts(tables)
+    elif mode == "risk":
+        from market.risk_charts import risk_charts
+
+        figures = risk_charts(tables, settings.seed)
     elif mode == "controls":
         from market.control_charts import control_charts
 
