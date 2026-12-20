@@ -178,9 +178,17 @@ class Experiment(unittest.TestCase):
         self.assertNotIn("demo-", html)
         self.assertIn("主题等权", html)
         self.assertIn("超过 4 个百分点", html)
+        self.assertIn("非零系数中位数", html)
         figures = dict(risk_charts.risk_charts(self.tables, SETTINGS.seed))
         self.assertEqual(
-            set(figures), {"三日预测误差", "事前波动与大误差", "控制项与阶段差", "收益基准与阶段差"}
+            set(figures),
+            {
+                "三日预测误差",
+                "事前波动与大误差",
+                "两项预测的特征筛选",
+                "控制项与阶段差",
+                "收益基准与阶段差",
+            },
         )
         for fig in figures.values():
             fig.clear()

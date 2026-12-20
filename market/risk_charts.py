@@ -65,6 +65,33 @@ def _tail(tables):
     )
 
 
+def _selections(choices):
+    """Count nonzero coefficients only in refits of the two relevant outer models."""
+    if choices.empty:
+        return []
+    selected = choices.loc[choices.控制项.eq(study.EQUAL) & choices.学习器.eq("L1")]
+    panels = []
+    for task, title in ((study.RAW, "三日 CAR"), ("组别", "验证交付概率")):
+        part = selected.loc[selected.任务.eq(task)]
+        if part.empty:
+            return []
+        names = part["非零特征"].fillna("").str.split("、").explode()
+        counts = names[names.ne("")].value_counts().head(6)
+        panels.append((title, len(part), part.非零列数.median(), counts))
+    return panels
+
+
+def _selection_text(choices):
+    selected = _selections(choices)
+    if not selected:
+        return ""
+    return (
+        f"<p>250 日主题等权方案每个外折都分别筛选两组特征。"
+        f"收益模型保留的非零系数中位数为 {selected[0][2]:g} 个，"
+        f"组别模型为 {selected[1][2]:g} 个。入选频率无法衡量因果影响。</p>"
+    )
+
+
 def overview(tables, seed):
     runs = _main(tables[study.RUNS])
     info = runs.iloc[0]
@@ -98,6 +125,7 @@ def overview(tables, seed):
             "<small>P90 表示绝对误差的第 90 百分位。组别概率的 Brier 分数越小越好。"
             "Huber 和四模型等权只比较预测。四模型指原特征 Lasso、Huber 与增加 120 日、250 日风险的两个 Lasso。"
             "超过 4 个百分点仅为阅读误差的参照，不用于删样本或选模型。</small>",
+            _selection_text(tables[study.CHOICES]),
             f"<h2>主种子 {seed} 的阶段差与 95% 区间</h2>",
             "<p>验证交付组减研发组，单位为百分点。阶段差用 DML 估计，区间按行业聚类。"
             "每行对应一次拟合，不将多次分折当成多次独立事件。OLS 与未调整均值差见下方明细。</p>",
@@ -233,6 +261,58 @@ def _tails(profile):
     return fig
 
 
+def _feature_chart(panels):
+    fig = sheet(
+        "risk",
+        "两项预测分别保留了哪些特征？",
+        "250 日主题等权方案。按每个外折重新拟合后的非零系数计数，各列最多展示入选最频繁的六项。",
+        "“联动”衡量历史涨跌关系，“主题”记录持仓来源。入选次数受特征相关性和正则化影响，不代表作用大小或因果关系。",
+    )
+    for panel, left, color in zip(panels, (0.065, 0.529), (TEAL, BLUE), strict=True):
+        title, folds, median, counts = panel
+        fig.text(left, 0.683, title, color=color, weight="bold", size=14)
+        fig.text(
+            left,
+            0.634,
+            f"{folds} 个训练折   /   非零系数中位数 {median:g} 个",
+            color=SLATE,
+            size=10.5,
+        )
+        if counts.empty:
+            fig.text(left, 0.47, "所有训练折都只保留截距", color=SLATE)
+        for i, (name, hits) in enumerate(counts.items()):
+            y = 0.561 - 0.071 * i
+            label = (
+                name.replace("主题系数_", "联动 · ")
+                .replace("主题_", "主题 · ")
+                .replace("板块_", "板块 · ")
+                .replace("_pct", "")
+            )
+            fig.text(left, y, label, color=NAVY, va="center", size=10.5)
+            for proportion, tint in [(1, "#EAF0F4"), (hits / folds, color)]:
+                fig.add_artist(
+                    Rectangle(
+                        (left + 0.173, y - 0.009),
+                        0.173 * proportion,
+                        0.018,
+                        transform=fig.transFigure,
+                        facecolor=tint,
+                        edgecolor="none",
+                    )
+                )
+            fig.text(
+                left + 0.405,
+                y,
+                f"{hits / folds:.0%}",
+                color=color,
+                ha="right",
+                weight="bold",
+                va="center",
+                size=11,
+            )
+    return fig
+
+
 def risk_charts(tables, seed):
     runs = tables[study.RUNS]
     main = _main(runs)
@@ -243,6 +323,9 @@ def risk_charts(tables, seed):
         (profile.方案 == label).sum() == 4 for label in (study.LASSO, study.EQUAL)
     ):
         yield "事前波动与大误差", _tails(profile)
+    panels = _selections(tables[study.CHOICES])
+    if panels:
+        yield "两项预测的特征筛选", _feature_chart(panels)
     first = runs.loc[runs.种子.eq(seed)].dropna(subset=["估计值"])
     fixed = _main(first)
     if not fixed.empty:
