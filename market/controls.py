@@ -28,13 +28,18 @@ def designs(x: pd.DataFrame, extra: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """Prespecify feature blocks and interactions before fitting either nuisance model."""
     if not x.index.equals(extra.index) or not x.index.is_unique:
         raise ValueError("控制变量行序或公司集合不一致")
+    basic = features.TRADES + features.FINANCIALS
+    all_controls = basic + features.MARKET + features.INNOVATION
+    if not extra.columns.is_unique or set(extra) not in (set(basic), set(all_controls)):
+        raise ValueError("补充项存在未声明的列或缺少规定的控制项")
+    extra = extra[all_controls if len(extra.columns) == len(all_controls) else basic]
     frames = {
         BASE: x,
         "加两项财务": x.join(extra[features.FINANCIALS]),
         "加三项交易": x.join(extra[features.TRADES]),
-        "加五项": x.join(extra[features.TRADES + features.FINANCIALS]),
+        "加五项": x.join(extra[basic]),
     }
-    if set(features.MARKET + features.INNOVATION).issubset(extra.columns):
+    if list(extra) == all_controls:
         frames["加市值、估值与换手率"] = x.join(extra[features.MARKET])
         frames["加研发与现金流"] = x.join(extra[features.INNOVATION])
     # No sample statistics or labels enter the transformations.
@@ -78,6 +83,10 @@ def prepare(sample: pd.DataFrame, extra: pd.DataFrame) -> Study:
     y = frame[samples.MAIN].to_numpy(float)
     if not np.isfinite(y).all() or not np.isfinite(specs[FULL]).all().all():
         raise ValueError("三日 CAR 或扩展控制项不可用")
+    if np.ptp(y) == 0:
+        raise InsufficientData("三日 CAR 无变异，不能比较收益预测")
+    if frame["行业参考"].fillna("").astype(str).str.strip().eq("").any():
+        raise InsufficientData("共同样本有行业标识缺失")
     return Study(specs, y, samples.exposure(frame, samples.PRIMARY), frame["行业参考"].to_numpy())
 
 
@@ -143,6 +152,12 @@ def _fit_seed(study, cfg, split, runs, choices, balances, audits):
         )
     mean = diagnostics.score(None, study.y, study.d, split, MEAN, cfg)
     runs.append({**tags, "方案": MEAN, "特征数": 0, "折数": len(split), **mean})
+
+    def record(label, size, yh, ph):
+        metrics, balance = _score(study, yh, ph, len(split))
+        runs.append({**tags, "特征数": size, "方案": label, **metrics})
+        balances.extend({"种子": cfg.seed, "方案": label, **r} for r in balance)
+
     for name, frame in study.designs.items():
         info = {**tags, "特征数": frame.shape[1]}
         x = frame.to_numpy(float)
@@ -160,9 +175,15 @@ def _fit_seed(study, cfg, split, runs, choices, balances, audits):
                 for method in TUNED:
                     runs.append({**info, "方案": f"{name} · {method}", "限制": str(error)})
         for label, (pred_y, pred_d) in predictions.items():
-            metrics, balance = _score(study, pred_y, pred_d, len(split))
-            runs.append({**info, "方案": label, **metrics})
-            balances.extend({"种子": cfg.seed, "方案": label, **r} for r in balance)
+            record(label, frame.shape[1], pred_y, pred_d)
+    try:
+        pair, records = nuisance.cross_fit_blocks(
+            study.designs, study.y, study.d, study.industries, split, cfg
+        )
+        choices.extend({"种子": cfg.seed, **r} for r in records)
+        record(nuisance.BLOCKS, np.nan, *pair)
+    except (InsufficientData, ConvergenceWarning) as error:
+        runs.append({**tags, "方案": nuisance.BLOCKS, "特征数": np.nan, "限制": str(error)})
 
 
 def summarize(runs: pd.DataFrame) -> pd.DataFrame:
@@ -205,6 +226,7 @@ def _unsupported(study, seed, reason):
         if name in (BASE, FULL):
             for method in TUNED:
                 yield {**row, "方案": f"{name} · {method}"}
+    yield {**info, "方案": nuisance.BLOCKS, "特征数": np.nan}
 
 
 def run(study: Study, settings: dml.Settings, repeats: int) -> dict[str, pd.DataFrame]:

@@ -49,7 +49,11 @@ def available(row: dict) -> bool:
         raise ValueError("补充财务表报告期错误")
     for key in ("NOTICE_DATE", "UPDATE_DATE"):
         stamp = row.get(key)
-        if not stamp or date.fromisoformat(stamp[:10]) > date.fromisoformat(CUTOFF):
+        if not stamp or not (
+            date.fromisoformat(QUARTER)
+            <= date.fromisoformat(stamp[:10])
+            <= date.fromisoformat(CUTOFF)
+        ):
             return False
     return True
 

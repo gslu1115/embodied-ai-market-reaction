@@ -142,6 +142,7 @@ def control_tables(joined, args, snapshot, settings, metadata):
             "分折": "外层和内层均整行业留出，按公司汇总折外误差，按行业聚类推断",
             "内层折数": nuisance.INNER,
             "候选参数": nuisance.GRID,
+            "按任务选变量组": "探索性追加。固定原正则化参数，两项任务在内层独立选择控制项组合。",
             "控制项原始输入SHA256": before,
             "额外快照": args.supplement is not None,
             "各方案控制项": {name: list(frame) for name, frame in study.designs.items()},

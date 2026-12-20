@@ -14,6 +14,7 @@ from market.inference import InsufficientData
 
 SPARSE = "L1 筛选"
 ADAPTIVE = "分别选模"
+BLOCKS = "按任务选变量组"
 INNER = 3
 # Ridge and Lasso use alpha. Logistic regression uses inverse penalty C.
 GRID = {
@@ -66,17 +67,20 @@ def _predict(candidate, x, target, train, held, binary, settings):
     return values, model
 
 
+def _loss(candidate, x, target, inner, binary, settings):
+    """Pool company losses rather than giving a small industry the weight of a large one."""
+    error = 0.0
+    for train, held in inner:
+        pred, _ = _predict(candidate, x, target, train, held, binary, settings)
+        error += np.sum((target[held] - pred) ** 2)
+    return error / len(target)
+
+
 def select(x, target, inner, task, settings):
-    """Each company contributes once to squared loss. Never look at the outer test fold."""
+    """Compare penalties and learners for a fixed set of features."""
     candidates = [Candidate(name, p) for name, grid in GRID[task].items() for p in grid]
     candidates.append(Candidate(dml.FOREST))
-    loss = {}
-    for candidate in candidates:
-        error = 0.0
-        for train, held in inner:
-            pred, _ = _predict(candidate, x, target, train, held, task == "组别", settings)
-            error += np.sum((target[held] - pred) ** 2)
-        loss[candidate] = error / len(target)
+    loss = {m: _loss(m, x, target, inner, task == "组别", settings) for m in candidates}
     sparse = [m for m in candidates if m.family == "L1"]
     return {
         SPARSE: min(sparse, key=loss.get),
@@ -84,19 +88,59 @@ def select(x, target, inner, task, settings):
     }, loss
 
 
+def _nested_splits(d, industries, outer, settings):
+    """Inner indices are relative to the current outer training set."""
+    seen = np.zeros(len(d), dtype=bool)
+    for fold, (train, held) in enumerate(outer, 1):
+        if np.intersect1d(industries[train], industries[held]).size:
+            raise ValueError("外层训练和验证行业重叠")
+        if seen[held].any() or len(np.unique(held)) != len(held):
+            raise ValueError("外层验证公司重复")
+        seen[held] = True
+        inner = dml.industry_folds(industries[train], INNER, settings.seed + fold)
+        if any(np.unique(d[train][idx]).size != 2 for idx, _ in inner):
+            raise InsufficientData("内层训练折缺少业务组别")
+        yield fold, train, held, inner
+    if not seen.all():
+        raise ValueError("嵌套交叉拟合预测不完整")
+
+
+def cross_fit_blocks(designs, y, d, industries, outer, settings):
+    """Exploratory block selection. Fix the penalties and always keep the core controls."""
+    matrices = {key: frame.to_numpy(float) for key, frame in designs.items()}
+    predictions = np.full((2, len(d)), np.nan)
+    records = []
+    for fold, train, held, inner in _nested_splits(d, industries, outer, settings):
+        for j, (task, target) in enumerate((("收益", y), ("组别", d))):
+            candidate = Candidate("L2", dml.LOGISTIC_C if j else dml.RIDGE_ALPHA)
+            losses = {
+                name: _loss(candidate, x[train], target[train], inner, j == 1, settings)
+                for name, x in matrices.items()
+            }
+            name = min(losses, key=losses.get)
+            predictions[j, held], _ = _predict(
+                candidate, matrices[name], target, train, held, j == 1, settings
+            )
+            records.append(
+                {
+                    "外折": fold,
+                    "任务": task,
+                    "控制项": name,
+                    "方法": BLOCKS,
+                    "学习器": candidate.family,
+                    "参数": candidate.penalty,
+                    "内层均方误差": losses[name],
+                }
+            )
+    return predictions, records
+
+
 def cross_fit(frame, y, d, industries, outer, settings):
     """Refit each inner winner on its outer training set. Return no firm IDs or labels."""
     x = frame.to_numpy(float)
     predictions = {mode: np.full((2, len(d)), np.nan) for mode in (SPARSE, ADAPTIVE)}
     records = []
-    for fold, (train, held) in enumerate(outer, 1):
-        if np.intersect1d(industries[train], industries[held]).size:
-            raise ValueError("外层训练和验证行业重叠")
-        if np.isfinite(predictions[SPARSE][:, held]).any():
-            raise ValueError("外层验证公司重复")
-        inner = dml.industry_folds(industries[train], INNER, settings.seed + fold)
-        if any(np.unique(d[train][idx]).size != 2 for idx, _ in inner):
-            raise InsufficientData("内层训练折缺少业务组别")
+    for fold, train, held, inner in _nested_splits(d, industries, outer, settings):
         for j, (task, target) in enumerate((("收益", y), ("组别", d))):
             winners, losses = select(x[train], target[train], inner, task, settings)
             fitted = {}
@@ -123,6 +167,4 @@ def cross_fit(frame, y, d, industries, outer, settings):
                         "非零特征": features,
                     }
                 )
-    if not all(np.isfinite(a).all() for a in predictions.values()):
-        raise ValueError("嵌套交叉拟合预测不完整")
     return predictions, records

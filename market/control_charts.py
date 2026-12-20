@@ -10,6 +10,8 @@ from market.charts import BLUE, MINT, NAVY, RUST, SLATE, TEAL, axes, interval_ch
 
 
 def _color(label):
+    if label == nuisance.BLOCKS:
+        return RUST
     if label == study.MEAN:
         return SLATE
     if label == study.BASE:
@@ -27,22 +29,54 @@ def _table(frame):
     )
 
 
+def _comparison(summary):
+    """Describe paired wins only where both models produced an out-of-fold prediction."""
+    row = summary.set_index("方案").loc[f"{study.FULL} · {nuisance.ADAPTIVE}"]
+    parts = []
+    for label, metric in (("三日 CAR", "收益RMSE"), ("业务组别", "Brier")):
+        paired = row[metric + "配对次数"]
+        if paired:
+            wins = row[metric + "改善次数"]
+            parts.append(f"{label}有 {wins}/{paired} 次误差较小")
+    if not parts:
+        return "<p>没有可配对的分别选模结果，请在控制项逐次表查看原因。</p>"
+    return (
+        "<p><b>全部扩展并分别选模，与原控制的固定模型配对比较。</b> "
+        + "，".join(parts)
+        + "。每次比较都使用相同的留出公司。</p>"
+    )
+
+
 def overview(tables, seed):
     runs = tables[study.RUNS]
     summary = tables[study.SUMMARY]
     sample = runs.iloc[0]
     first = runs.loc[runs["种子"].eq(seed) & runs["方案"].ne(study.MEAN)]
-    scores = summary[["方案", "特征数", *study.METRICS[:-1], "估计次数", "区间含零次数"]]
+    scores = summary[["方案", "特征数", *study.METRICS[:-1], "估计次数", "区间含零次数"]].copy()
+    scores["特征数"] = scores["特征数"].map(lambda n: str(int(n)) if pd.notna(n) else "随折变化")
     principal = first[["方案", "估计值", "下限", "上限", "p值", "限制"]]
+    supplement = (
+        "另含市值、流通股占比、市净率、盈利市值比、换手率、研发费用率和经营现金流资产比。"
+        if "加研发与现金流" in set(summary["方案"])
+        else "本次未使用额外行情和财报快照。"
+    )
     return "".join(
         [
             '<section id="overview"><h2>同一批公司，两个预测任务</h2>',
             f"<p>共同样本 {sample['样本量']} 家，来自 {sample['行业数']} 个行业。"
             f"研发组 {sample['研发组']} 家，验证交付组 {sample['验证交付组']} 家。"
-            f"所有方案共用 {runs['种子'].nunique()} 次行业分折，先比较留出公司的预测误差。</p>",
+            f"共计划 {runs['种子'].nunique()} 次行业分折。每一折将整个行业留给验证，训练时看不到该行业的结果。</p>",
+            _comparison(summary),
+            "<p>加两项财务指营收资产比、归母利润营收比。加三项交易指市场 Beta、近五日收益、相对成交量。"
+            "加五项将两组一起加入。全部扩展再加入词频对数和收益与波动的交互项。"
+            + supplement
+            + "</p>",
+            "<p>分别选模固定变量，允许收益和组别各自挑选学习器。按任务选变量组固定正则化强度，"
+            "在每个训练折内分别挑选控制项组合。这项探索在初步比较后增加，未用独立事件验证。</p>",
             _table(scores),
             "<small>表中预测指标为各次中位数。训练折均值分别使用训练公司的三日 CAR 均值和验证交付比例。"
-            "RMSE、Brier 越小越好，R²、AUC 越大越好。各次分折重复使用同一次公告，不能据此推断未来涨跌。</small>",
+            "RMSE 衡量收益误差，Brier 衡量概率误差，均越低越好。R²、AUC 越高越好。"
+            "各次分折重复使用同一次公告，不能据此推断未来涨跌。</small>",
             f"<h2>主种子 {seed} 的阶段差，单位为百分点</h2>",
             _table(principal),
             "<small>验证交付组减研发组。每一行的 95% 区间均按行业聚类，不能用作跨次中位数的区间。"
@@ -160,6 +194,36 @@ def _selections(rows):
     return fig
 
 
+def _blocks(rows, candidates):
+    fig = sheet(
+        "controls",
+        "两项预测各自选了哪些控制变量？",
+        "每个外折内分别比较各组变量，保持原正则化强度。条长与数字表示该组合在所有有效外折中的入选比例。",
+        "探索性追加。所有组合都保留原控制项。入选比例反映分折敏感性，不能解释为变量的因果贡献。",
+    )
+    top, height = 0.655, 0.46
+    fig.text(0.065, 0.69, "候选组合", size=10.5, color=SLATE)
+    for i, label in enumerate(candidates):
+        y = top - height * (i + 0.5) / len(candidates)
+        fig.text(0.065, y, label, va="center", size=11.2, color=NAVY)
+    for task, left, color in [("收益", 0.305, TEAL), ("组别", 0.645, BLUE)]:
+        selected = rows.loc[rows["任务"].eq(task), "控制项"]
+        shares = selected.value_counts(normalize=True).reindex(candidates, fill_value=0)
+        fig.text(
+            left, 0.69, f"{task}预测   ·   {len(selected)} 折", size=11, weight="bold", color=color
+        )
+        ax = axes(fig, [left, top - height, 0.236, height], "x")
+        ax.set(yticks=[], xlim=(0, 1), ylim=(len(candidates) - 0.5, -0.5))
+        ax.set_xticks([0, 0.25, 0.5, 0.75, 1], ["0%", "25%", "50%", "75%", "100%"])
+        ax.barh(range(len(candidates)), shares, color=color, height=0.48)
+        for i, value in enumerate(shares):
+            y = top - height * (i + 0.5) / len(candidates)
+            fig.text(
+                left + 0.29, y, f"{value:.1%}", va="center", ha="right", color=color, size=10.6
+            )
+    return fig
+
+
 def control_charts(tables, seed):
     yield "预测误差对照", _errors(tables[study.SUMMARY])
     runs = tables[study.RUNS]
@@ -180,4 +244,14 @@ def control_charts(tables, seed):
         )
     choices = tables[study.CHOICES]
     if not choices.empty:
-        yield "两项任务的模型选择", _selections(choices.loc[choices["方法"].eq(nuisance.ADAPTIVE)])
+        adaptive = choices.loc[choices["方法"].eq(nuisance.ADAPTIVE)]
+        if not adaptive.empty:
+            yield "两项任务的模型选择", _selections(adaptive)
+        blocks = choices.loc[choices["方法"].eq(nuisance.BLOCKS)]
+        if not blocks.empty:
+            candidates = [
+                s
+                for s in tables[study.SUMMARY]["方案"]
+                if s not in (study.MEAN, nuisance.BLOCKS) and "·" not in s
+            ]
+            yield "两项任务的变量选择", _blocks(blocks, candidates)

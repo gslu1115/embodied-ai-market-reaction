@@ -16,6 +16,8 @@ from market.inference import InsufficientData, partial_slope
 RIDGE = "正则化"
 FOREST = "随机森林"
 LEARNERS = (RIDGE, FOREST)
+RIDGE_ALPHA = 10
+LOGISTIC_C = 0.1
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,11 @@ class Settings:
 
 def learner(kind: str, classification: bool, settings: Settings):
     if kind == RIDGE:
-        estimator = LogisticRegression(C=0.1, max_iter=2000) if classification else Ridge(alpha=10)
+        estimator = (
+            LogisticRegression(C=LOGISTIC_C, max_iter=2000)
+            if classification
+            else Ridge(alpha=RIDGE_ALPHA)
+        )
         return make_pipeline(StandardScaler(), estimator)
     if kind == FOREST:
         cls = RandomForestClassifier if classification else RandomForestRegressor

@@ -48,8 +48,13 @@ def request_rows(session, name: str, codes: list[str]) -> dict:
     response = session.get(CENTRE, params=params, timeout=20)
     response.raise_for_status()
     payload = response.json()
-    result = payload.get("result")
-    if not payload.get("success") or not result or result["count"] != len(result["data"]):
+    result = payload.get("result") if isinstance(payload, dict) else None
+    if (
+        not isinstance(result, dict)
+        or not payload.get("success")
+        or not isinstance(result.get("data"), list)
+        or result.get("count") != len(result["data"])
+    ):
         raise ValueError(f"{name} 返回不完整，请核对数据源和页数")
     rows = {}
     for row in result["data"]:
@@ -78,6 +83,13 @@ def daily_row(session, ticker: str) -> dict:
     return {"SECURITY_CODE": code, **{k: match[0][k] for k in ("day", "close", "volume")}}
 
 
+def _checkpoint(path: Path, rows: dict) -> None:
+    """Leave the last successful batch intact if serialization is interrupted."""
+    staging = path.with_suffix(".json.part")
+    save_json(staging, rows)
+    staging.replace(path)
+
+
 def collect(folder: Path) -> None:
     """Save each batch before the next request. Resume without overwriting observed values."""
     tickers = keyed(ROOT / "sample/companies_v2.csv").index
@@ -92,7 +104,7 @@ def collect(folder: Path) -> None:
             missing = [c for c in codes if c not in rows]
             for i in range(0, len(missing), 60):
                 rows.update(request_rows(session, name, missing[i : i + 60]))
-                save_json(path, rows)
+                _checkpoint(path, rows)
                 sleep(0.6)
             print(name, len(rows), flush=True)
 
@@ -105,8 +117,10 @@ def collect(folder: Path) -> None:
             row = daily_row(session, ticker)
             if row:
                 rows[code] = row
-                save_json(path, rows)
+                _checkpoint(path, rows)
                 if len(rows) % 100 == 0:
                     print(VOLUME, len(rows), flush=True)
             sleep(0.6)
+        if not path.exists():
+            _checkpoint(path, rows)
         print(VOLUME, len(rows), flush=True)
