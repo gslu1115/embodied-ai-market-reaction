@@ -96,6 +96,8 @@ def report(
             from market.diagnostic_charts import overview
 
         extra_css = Path(__file__).with_name("diagnostics.css").read_text(encoding="utf8")
+        if mode == "controls":
+            extra_css += Path(__file__).with_name("controls.css").read_text(encoding="utf8")
         images.insert(0, overview(tables, seed))
         links.insert(0, '<a href="#overview">读数与主种子</a>')
     path = folder / "报告.html"

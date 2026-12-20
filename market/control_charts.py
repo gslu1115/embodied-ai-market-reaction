@@ -29,21 +29,36 @@ def _table(frame):
     )
 
 
-def _comparison(summary):
+def _comparison(summary, first):
     """Describe paired wins only where both models produced an out-of-fold prediction."""
-    row = summary.set_index("方案").loc[f"{study.FULL} · {nuisance.ADAPTIVE}"]
+    label = f"{study.FULL} · {nuisance.ADAPTIVE}"
+    rows = summary.set_index("方案")
+    row = rows.loc[label]
     parts = []
-    for label, metric in (("三日 CAR", "收益RMSE"), ("业务组别", "Brier")):
-        paired = row[metric + "配对次数"]
+    for name, metric, digits in (
+        ("三日 CAR 的 RMSE", "收益RMSE", 3),
+        ("组别概率的 Brier", "Brier", 4),
+    ):
+        paired = int(row[metric + "配对次数"])
         if paired:
-            wins = row[metric + "改善次数"]
-            parts.append(f"{label}有 {wins}/{paired} 次误差较小")
+            wins = int(row[metric + "改善次数"])
+            parts.append(
+                f"<div>{name}<strong>{rows.at[study.BASE, metric]:.{digits}f} → "
+                f"{row[metric]:.{digits}f}</strong><small>{wins}/{paired} 次误差更小</small></div>"
+            )
     if not parts:
         return "<p>没有可配对的分别选模结果，请在控制项逐次表查看原因。</p>"
+    point = first.set_index("方案").loc[label]
+    if pd.notna(point["估计值"]):
+        parts.append(
+            f"<div>主种子的阶段差<strong>{point['估计值']:+.3f} 个百分点</strong>"
+            f"<small>95% 区间 [{point['下限']:+.3f}, {point['上限']:+.3f}]</small></div>"
+        )
     return (
-        "<p><b>全部扩展并分别选模，与原控制的固定模型配对比较。</b> "
-        + "，".join(parts)
-        + "。每次比较都使用相同的留出公司。</p>"
+        "<b>原控制与全部扩展并分别选模的配对比较</b>"
+        '<div class="scorecards">' + "".join(parts) + "</div>"
+        "<small>箭头从原控制固定模型指向扩展选模方案，显示各轮误差中位数。"
+        "误差越低越好。阶段差和区间取扩展选模方案的主种子。</small>"
     )
 
 
@@ -54,6 +69,9 @@ def overview(tables, seed):
     first = runs.loc[runs["种子"].eq(seed) & runs["方案"].ne(study.MEAN)]
     scores = summary[["方案", "特征数", *study.METRICS[:-1], "估计次数", "区间含零次数"]].copy()
     scores["特征数"] = scores["特征数"].map(lambda n: str(int(n)) if pd.notna(n) else "随折变化")
+    scores.rename(
+        columns={"收益R2": "收益 R²", "组别AUC": "组别 AUC", "收益RMSE": "收益 RMSE"}, inplace=True
+    )
     principal = first[["方案", "估计值", "下限", "上限", "p值", "限制"]]
     supplement = (
         "另含市值、流通股占比、市净率、盈利市值比、换手率、研发费用率和经营现金流资产比。"
@@ -62,11 +80,11 @@ def overview(tables, seed):
     )
     return "".join(
         [
-            '<section id="overview"><h2>同一批公司，两个预测任务</h2>',
+            '<section id="overview" class="controls"><h2>同一批公司，两个预测任务</h2>',
             f"<p>共同样本 {sample['样本量']} 家，来自 {sample['行业数']} 个行业。"
             f"研发组 {sample['研发组']} 家，验证交付组 {sample['验证交付组']} 家。"
             f"共计划 {runs['种子'].nunique()} 次行业分折。每一折将整个行业留给验证，训练时看不到该行业的结果。</p>",
-            _comparison(summary),
+            _comparison(summary, first),
             "<p>加两项财务指营收资产比、归母利润营收比。加三项交易指市场 Beta、近五日收益、相对成交量。"
             "加五项将两组一起加入。全部扩展再加入词频对数和收益与波动的交互项。"
             + supplement

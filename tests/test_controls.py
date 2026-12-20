@@ -118,6 +118,9 @@ class PairedControls(unittest.TestCase):
     def test_report_contains_only_summaries(self):
         html = overview(self.tables, SETTINGS.seed)
         self.assertIn("配对比较", html)
+        self.assertIn("/2 次误差更小", html)
+        self.assertIn("95% 区间", html)
+        self.assertNotIn("/2.0", html)
         self.assertNotIn("demo-", html)
         figures = dict(control_charts(self.tables, SETTINGS.seed))
         self.assertEqual(
